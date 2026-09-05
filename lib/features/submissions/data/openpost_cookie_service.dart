@@ -1,9 +1,8 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart';
 
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
-import 'package:FANotifier/shared/fa/network.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
 
 class OpenPostCookieService {
   const OpenPostCookieService({
@@ -50,20 +49,59 @@ class OpenPostCookieService {
     required bool nsfwAllowed,
     Map<String, String>? additionalHeaders,
     bool skipSfw = false,
+    Duration? timeout,
+  }) async {
+    final headers = await _buildHeaders(
+      sfwEnabled: sfwEnabled,
+      nsfwAllowed: nsfwAllowed,
+      skipSfw: skipSfw,
+      additionalHeaders: additionalHeaders,
+    );
+    return FAHttp.get(
+      Uri.parse(url),
+      headers: headers,
+      timeout: timeout,
+    );
+  }
+
+  Future<Response> getMediaWithSfwCookie({
+    required String url,
+    required bool sfwEnabled,
+    required bool nsfwAllowed,
+    Map<String, String>? additionalHeaders,
+    bool skipSfw = false,
+    Duration? timeout,
+  }) async {
+    final headers = await _buildHeaders(
+      sfwEnabled: sfwEnabled,
+      nsfwAllowed: nsfwAllowed,
+      skipSfw: skipSfw,
+      additionalHeaders: additionalHeaders,
+    );
+    return FAHttp.getMedia(
+      Uri.parse(url),
+      headers: headers,
+      timeout: timeout,
+    );
+  }
+
+  Future<Map<String, String>> _buildHeaders({
+    required bool sfwEnabled,
+    required bool nsfwAllowed,
+    required bool skipSfw,
+    required Map<String, String>? additionalHeaders,
   }) async {
     final cookieHeader = await buildCookieHeader(
       sfwEnabled: sfwEnabled,
       nsfwAllowed: nsfwAllowed,
       skipSfw: skipSfw,
     );
-
     final headers = <String, String>{
       'Cookie':
           await FaCookieHelper.appendCfClearanceToCookieHeader(cookieHeader),
       'User-Agent': FAHttp.userAgent,
     };
     if (additionalHeaders != null) headers.addAll(additionalHeaders);
-
-    return httpClient.get(Uri.parse(url), headers: headers);
+    return headers;
   }
 }

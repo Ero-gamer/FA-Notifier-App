@@ -1,25 +1,27 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/app/app_theme.dart'; // If you need to reference AppTheme.fontName, etc.
-import 'package:FANotifier/shared/utils/external_link_launcher.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/theme/app_theme.dart';
+import 'package:fanotifier/core/links/app_external_links.dart';
+import 'package:fanotifier/features/settings/domain/settings_app_info_repository.dart';
+import 'package:fanotifier/shared/utils/external_link_launcher.dart';
+import 'package:provider/provider.dart';
 
-import 'package:FANotifier/shared/fa/fa_http.dart';
-import 'package:FANotifier/features/settings/presentation/siteSettings.dart';
-import 'package:FANotifier/features/settings/presentation/appSettings.dart';
+import 'package:fanotifier/features/settings/presentation/site_settings.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/features/settings/presentation/app_settings.dart';
 
 class SettingsScreen extends StatelessWidget {
   final Function onLogout;
 
   const SettingsScreen({
-    Key? key,
+    super.key,
     required this.onLogout,
-  }) : super(key: key);
-
-  static final Uri _telegramUri = Uri.parse('https://t.me/+xTEmmXoDW5tkMGFi');
+  });
 
   Future<void> _openTelegram(BuildContext context) async {
     try {
-      await launchExternalUriWithFallback(_telegramUri);
+      await launchExternalUriWithFallback(AppExternalLinks.telegramUri);
     } catch (_) {
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not open the Telegram link')),
       );
@@ -59,6 +61,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const String telegramDisplayText = 'Join our Telegram Group!';
+    final userAgent = context.read<SettingsAppInfoRepository>().userAgent;
     return SafeArea(
       top: false,
       child: Scaffold(
@@ -79,6 +82,9 @@ class SettingsScreen extends StatelessWidget {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
+                          settings: const AnalyticsRouteSettings(
+                            AppScreens.appSettings,
+                          ),
                           builder: (context) => const AppSettingsScreen(),
                         ),
                       );
@@ -91,12 +97,19 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   ListTile(
                     leading: const Icon(Icons.public, color: Color(0xFFE09321)),
-                    title: const Text('Site Settings'),
+                    title: const Text('FurAffinity Settings'),
                     onTap: () {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (context) => const SiteSettingsScreen(),
+                          settings: const AnalyticsRouteSettings(
+                            AppScreens.furAffinitySettings,
+                          ),
+                          builder: (context) => FurAffinitySettingsScreen(
+                            onLogout: () {
+                              onLogout();
+                            },
+                          ),
                         ),
                       );
                     },
@@ -170,7 +183,7 @@ class SettingsScreen extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 16.0),
               child: Text(
-                FAHttp.userAgent,
+                userAgent,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontFamily: AppTheme.fontName,

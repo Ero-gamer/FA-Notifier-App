@@ -1,18 +1,20 @@
 import 'dart:io';
 
-import 'package:FANotifier/core/preferences/sfw_mode_preference.dart';
-import 'package:FANotifier/features/submissions/data/finalize_submission_parser.dart';
-import 'package:FANotifier/features/submissions/domain/finalize_submission_options.dart';
-import 'package:FANotifier/features/submissions/domain/finalize_submission_request.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/core/preferences/sfw_mode_preference.dart';
+import 'package:fanotifier/features/submissions/data/finalize_submission_parser.dart';
+import 'package:fanotifier/features/submissions/domain/finalize_submission_options.dart';
+import 'package:fanotifier/features/submissions/domain/finalize_submission_repository.dart';
+import 'package:fanotifier/features/submissions/domain/finalize_submission_request.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/network/fa_request_coordinator.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-class FinalizeSubmissionService {
+class FinalizeSubmissionService implements FinalizeSubmissionRepository {
   FinalizeSubmissionService({
     FlutterSecureStorage? secureStorage,
   })  : _secureStorage = secureStorage ??
@@ -40,17 +42,22 @@ class FinalizeSubmissionService {
     _dio.options.headers['Accept-Language'] = 'en-US,en;q=0.9';
     _dio.options.followRedirects = true;
     _dio.options.validateStatus = (status) {
-      return status != null && (status >= 200 && status < 400);
+      return status != null && status >= 200 && status < 600;
     };
 
     _dio.interceptors.add(CookieManager(_cookieJar));
   }
 
+  @override
   Future<FinalizeSubmissionOptions> fetchOptions() async {
     await _loadCookies();
 
-    final response = await _dio.get(
-      'https://www.furaffinity.net/submit/finalize/',
+    const url = 'https://www.furaffinity.net/submit/finalize/';
+    await FaRequestCoordinator.instance.waitForTurn(label: 'GET $url');
+    final response = await _dio.get(url);
+    FaRequestCoordinator.instance.recordHttpStatus(
+      statusCode: response.statusCode,
+      responseBody: response.statusCode == 403 ? response.data : null,
     );
 
     debugPrint("GET /submit/finalize/ Status Code: ${response.statusCode}");
@@ -75,6 +82,7 @@ class FinalizeSubmissionService {
     );
   }
 
+  @override
   Future<void> finalizeSubmission(FinalizeSubmissionRequest request) async {
     final data = request.toFormData();
 
@@ -86,8 +94,10 @@ class FinalizeSubmissionService {
       'Request Data: $data\nTimestamp: ${DateTime.now()}\n\n',
     );
 
+    const url = 'https://www.furaffinity.net/submit/finalize/';
+    await FaRequestCoordinator.instance.waitForTurn(label: 'POST $url');
     final response = await _dio.post(
-      'https://www.furaffinity.net/submit/finalize/',
+      url,
       data: data,
       options: Options(
         contentType: Headers.formUrlEncodedContentType,
@@ -96,9 +106,13 @@ class FinalizeSubmissionService {
         },
         followRedirects: false,
         validateStatus: (status) {
-          return status != null && (status >= 200 && status < 400);
+          return status != null && status >= 200 && status < 600;
         },
       ),
+    );
+    FaRequestCoordinator.instance.recordHttpStatus(
+      statusCode: response.statusCode,
+      responseBody: response.statusCode == 403 ? response.data : null,
     );
 
     debugPrint("POST /submit/finalize/ Status Code: ${response.statusCode}");

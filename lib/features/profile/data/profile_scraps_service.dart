@@ -1,15 +1,14 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
 
-import 'package:FANotifier/core/preferences/sfw_mode_preference.dart';
-import 'package:FANotifier/features/profile/domain/profile_posts_parse_result.dart';
-import 'package:FANotifier/features/profile/data/profile_posts_parser.dart';
-import 'package:FANotifier/features/submissions/data/submission_favorite_links_parser.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/core/preferences/sfw_mode_preference.dart';
+import 'package:fanotifier/features/profile/domain/profile_scraps_repository.dart';
+import 'package:fanotifier/features/profile/domain/profile_posts_parse_result.dart';
+import 'package:fanotifier/features/profile/data/profile_posts_parser.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
 
-class ProfileScrapsService {
+class ProfileScrapsService implements ProfileScrapsRepository {
   ProfileScrapsService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ??
@@ -23,9 +22,15 @@ class ProfileScrapsService {
   final FlutterSecureStorage _secureStorage;
   final SfwModePreference _sfwModePreference = SfwModePreference();
 
+  @override
+  String buildInitialScrapsPageUrl(String username) {
+    return 'https://www.furaffinity.net/scraps/$username/';
+  }
+
+  @override
   Future<ProfilePostsParseResult> fetchScrapsPage(String url) async {
-    final cookieHeader = await _getAllCookies();
-    final response = await http.get(
+    final cookieHeader = await buildCookieHeader();
+    final response = await FAHttp.get(
       Uri.parse(url),
       headers: {
         'Cookie': cookieHeader,
@@ -41,25 +46,8 @@ class ProfileScrapsService {
     return parseProfileScrapsPostsHtml(decodedBody, url);
   }
 
-  Future<SubmissionFavoriteLinks?> fetchPostFavoriteLinks(
-    String uniqueNumber,
-  ) async {
-    final postUrl = 'https://www.furaffinity.net/view/$uniqueNumber/';
-    final cookieHeader = await _getAllCookies();
-    final response = await http.get(
-      Uri.parse(postUrl),
-      headers: {
-        'Cookie': cookieHeader,
-        'User-Agent': FAHttp.userAgent,
-      },
-    );
-    if (response.statusCode == 200) {
-      return parseSubmissionFavoriteLinksFromHtml(response.body);
-    }
-    return null;
-  }
-
-  Future<String> _getAllCookies() async {
+  @override
+  Future<String> buildCookieHeader() async {
     final cookieNames = [
       'a',
       'b',

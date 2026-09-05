@@ -2,13 +2,17 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
 
-import 'package:FANotifier/features/profile/data/user_description_parser.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/features/profile/data/user_description_parser.dart';
+import 'package:fanotifier/features/profile/data/user_description_webview_html_builder.dart';
+import 'package:fanotifier/features/profile/domain/user_description_webview_content.dart';
+import 'package:fanotifier/features/profile/domain/user_description_repository.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/shared/fa/fa_theme_css_loader.dart';
+import 'package:fanotifier/shared/utils/fa_icon_image_inliner.dart';
 
-class UserDescriptionService {
+class UserDescriptionService implements UserDescriptionRepository {
   UserDescriptionService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ??
@@ -21,6 +25,37 @@ class UserDescriptionService {
 
   final FlutterSecureStorage _secureStorage;
 
+  @override
+  Future<String> extractInitialHtml(String html) {
+    return compute(extractUserDescriptionHtmlWithBodyFallback, html);
+  }
+
+  @override
+  Future<String> inlineIcons(String html) {
+    return inlineFaIconUsernameImages(html);
+  }
+
+  @override
+  Future<UserDescriptionWebViewContent> buildWebViewContent(
+    String html,
+  ) async {
+    return UserDescriptionWebViewContent(
+      html: html,
+      faThemeCss: await loadFaThemeCss(),
+    );
+  }
+
+  @override
+  String findFullLink(String htmlSource, String truncatedUrl) {
+    return findFullAutoShortenedLink(htmlSource, truncatedUrl) ?? truncatedUrl;
+  }
+
+  @override
+  String plainText(String html) {
+    return plainTextFromHtml(html);
+  }
+
+  @override
   Future<String> fetchCleanHtml(String sanitizedUsername) async {
     final cookieA = await _secureStorage.read(key: 'fa_cookie_a');
     final cookieB = await _secureStorage.read(key: 'fa_cookie_b');
@@ -30,7 +65,7 @@ class UserDescriptionService {
     }
 
     final url = 'https://www.furaffinity.net/user/$sanitizedUsername/';
-    final response = await http.get(
+    final response = await FAHttp.get(
       Uri.parse(url),
       headers: {
         'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
@@ -46,5 +81,18 @@ class UserDescriptionService {
 
     final decodedBody = utf8.decode(response.bodyBytes, allowMalformed: true);
     return compute(extractUserDescriptionHtmlDefault, decodedBody);
+  }
+
+  @override
+  String buildWebViewHtml({
+    required String userDescriptionHtml,
+    required String faThemeCss,
+    required bool enableTextSelection,
+  }) {
+    return buildUserDescriptionWebViewHtml(
+      userDescriptionHtml: userDescriptionHtml,
+      faThemeCss: faThemeCss,
+      enableTextSelection: enableTextSelection,
+    );
   }
 }

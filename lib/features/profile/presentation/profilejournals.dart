@@ -1,15 +1,18 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 import 'package:flutter_html/flutter_html.dart';
-import 'package:FANotifier/features/profile/data/profile_journals_service.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
-import 'package:FANotifier/features/journals/presentation/openjournal.dart';
+import 'package:provider/provider.dart';
+import 'package:fanotifier/features/profile/domain/profile_journals_repository.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
+import 'package:fanotifier/features/journals/presentation/openjournal.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/features/profile/presentation/cached_profile_html.dart';
 
 class ProfileJournals extends StatefulWidget {
   final String username;
 
-  const ProfileJournals({required this.username, Key? key}) : super(key: key);
+  const ProfileJournals({required this.username, super.key});
 
   @override
   ProfileJournalsState createState() => ProfileJournalsState();
@@ -21,23 +24,35 @@ class ProfileJournalsState extends State<ProfileJournals> {
   List<Map<String, dynamic>> journals = [];
   bool hasMore = true;
   int _fetchGeneration = 0;
+  final ValueNotifier<bool> _isLoadingMore = ValueNotifier<bool>(false);
 
-  final ProfileJournalsService _profileJournalsService =
-      ProfileJournalsService();
+  late final ProfileJournalsRepository _profileJournalsRepository;
 
   @override
   void initState() {
     super.initState();
-    _fetchJournals(currentPage);
+    _profileJournalsRepository = context.read<ProfileJournalsRepository>();
+    unawaited(_fetchJournals(currentPage));
+  }
+
+  @override
+  void didUpdateWidget(ProfileJournals oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.username != widget.username) {
+      unawaited(refreshJournals());
+    }
   }
 
   @override
   void dispose() {
+    _isLoadingMore.dispose();
     super.dispose();
   }
 
   Future<void> refreshJournals() async {
+    if (!mounted) return;
     _fetchGeneration++;
+    _isLoadingMore.value = false;
     setState(() {
       journals.clear();
       currentPage = 1;
@@ -61,6 +76,7 @@ class ProfileJournalsState extends State<ProfileJournals> {
     await Navigator.push(
       context,
       MaterialPageRoute(
+        settings: const AnalyticsRouteSettings(AppScreens.journalDetails),
         builder: (context) => OpenJournal(
           uniqueNumber: uniqueNumber,
           onJournalMutated: _handleJournalMutated,
@@ -74,11 +90,15 @@ class ProfileJournalsState extends State<ProfileJournals> {
       return;
     }
     final fetchGeneration = _fetchGeneration;
-    setState(() {
-      isLoading = true;
-    });
+    final loadingMore = journals.isNotEmpty;
+    isLoading = true;
+    if (loadingMore) {
+      _isLoadingMore.value = true;
+    } else {
+      setState(() {});
+    }
     try {
-      final page = await _profileJournalsService.fetchJournalsPage(
+      final page = await _profileJournalsRepository.fetchJournalsPage(
         username: widget.username,
         pageNumber: pageNumber,
       );
@@ -86,6 +106,9 @@ class ProfileJournalsState extends State<ProfileJournals> {
         return;
       }
 
+      if (loadingMore) {
+        _isLoadingMore.value = false;
+      }
       setState(() {
         journals.addAll(page.journals);
         hasMore = page.hasMore;
@@ -96,9 +119,12 @@ class ProfileJournalsState extends State<ProfileJournals> {
       if (!mounted || fetchGeneration != _fetchGeneration) {
         return;
       }
-      setState(() {
-        isLoading = false;
-      });
+      isLoading = false;
+      if (loadingMore) {
+        _isLoadingMore.value = false;
+      } else {
+        setState(() {});
+      }
       debugPrint(
           'ProfileJournals: Error fetching journals from page $pageNumber: $e');
       debugPrint('Stack trace: $stackTrace');
@@ -157,9 +183,11 @@ class ProfileJournalsState extends State<ProfileJournals> {
                         children: [
                           Text('Posted on: ${journal['datePosted']}'),
                           const SizedBox(height: 8.0),
-                          Html(
-                            data: journal['contentHtml'],
-                            style: {
+                          CachedProfileHtml(
+                            cacheKey: journal['contentHtml'],
+                            child: Html(
+                              data: journal['contentHtml'],
+                              style: {
                               "a": Style(
                                 textDecoration: TextDecoration.none,
                                 color: const Color(0xFFE09321),
@@ -181,11 +209,11 @@ class ProfileJournalsState extends State<ProfileJournals> {
                                 textAlign: TextAlign.left,
                                 display: Display.block,
                               ),
-                            },
-                            onLinkTap: (url, _, __) async {
-                              await _openJournal(journal['uniqueNumber']);
-                            },
-                            extensions: [
+                              },
+                              onLinkTap: (url, _, _) async {
+                                await _openJournal(journal['uniqueNumber']);
+                              },
+                              extensions: [
                               faHtmlImageExtension(),
                               TagExtension(
                                 tagsToExtend: {"i"},
@@ -340,7 +368,8 @@ class ProfileJournalsState extends State<ProfileJournals> {
                                   }
                                 },
                               ),
-                            ],
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 8.0),
                           Align(
@@ -373,33 +402,39 @@ class ProfileJournalsState extends State<ProfileJournals> {
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16.0),
                   child: Center(
-                    child: isLoading
-                        ? const CircularProgressIndicator(
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _isLoadingMore,
+                      builder: (context, isLoadingMore, child) {
+                        if (isLoadingMore) {
+                          return const CircularProgressIndicator(
                             valueColor: AlwaysStoppedAnimation<Color>(
                               Color(0xFFE09321),
                             ),
-                          )
-                        : ElevatedButton(
-                            onPressed: loadNextPage,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFE09321),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 24.0,
-                                vertical: 12.0,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8.0),
-                              ),
+                          );
+                        }
+                        return ElevatedButton(
+                          onPressed: loadNextPage,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFE09321),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24.0,
+                              vertical: 12.0,
                             ),
-                            child: const Text(
-                              'Load More',
-                              style: TextStyle(
-                                fontSize: 16.0,
-                                fontWeight: FontWeight.bold,
-                              ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8.0),
                             ),
                           ),
+                          child: const Text(
+                            'Load More',
+                            style: TextStyle(
+                              fontSize: 16.0,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 );
               } else {

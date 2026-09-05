@@ -1,9 +1,10 @@
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
-import 'package:FANotifier/shared/fa/network.dart';
-import 'package:FANotifier/features/submissions/domain/openpost_delete_models.dart';
+import 'package:fanotifier/features/submissions/data/openpost_delete_response_parser.dart';
+import 'package:fanotifier/features/submissions/data/openpost_url_builder.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_delete_models.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_action_result.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:html/parser.dart' as html_parser;
 
 class OpenPostActionService {
   const OpenPostActionService({
@@ -18,6 +19,49 @@ class OpenPostActionService {
 
   final FlutterSecureStorage _secureStorage;
 
+  Future<OpenPostActionResult> performTagBlocklistRequest({
+    required String tagName,
+    required bool shouldBlock,
+    required String nonce,
+    required String submissionId,
+    required bool sfwEnabled,
+  }) async {
+    final statusCode = await sendTagBlocklistRequest(
+      tagName: tagName,
+      shouldBlock: shouldBlock,
+      nonce: nonce,
+      submissionId: submissionId,
+      sfwEnabled: sfwEnabled,
+    );
+    return _classifyActionStatus(statusCode, const {200});
+  }
+
+  Future<OpenPostActionResult> performBlockUnblockRequest({
+    required String urlPath,
+    required String keyValue,
+    required String linkUsername,
+    required bool sfwEnabled,
+  }) async {
+    final statusCode = await sendBlockUnblockRequest(
+      urlPath: urlPath,
+      keyValue: keyValue,
+      linkUsername: linkUsername,
+      sfwEnabled: sfwEnabled,
+    );
+    return _classifyActionStatus(statusCode, const {200, 302});
+  }
+
+  Future<OpenPostActionResult> performAuthenticatedGet({
+    required String url,
+    required bool sfwEnabled,
+  }) async {
+    final statusCode = await sendAuthenticatedGet(
+      url: url,
+      sfwEnabled: sfwEnabled,
+    );
+    return _classifyActionStatus(statusCode, const {200});
+  }
+
   Future<int?> sendTagBlocklistRequest({
     required String tagName,
     required bool shouldBlock,
@@ -28,15 +72,14 @@ class OpenPostActionService {
     final cookieHeader = await _buildAuthCookieHeader(sfwEnabled: sfwEnabled);
     if (cookieHeader == null) return null;
 
-    final response = await httpClient.post(
-      Uri.parse('https://www.furaffinity.net/route/tag_blocking'),
+    final response = await FAHttp.post(
+      Uri.parse(openPostTagBlockingUrl),
       headers: <String, String>{
         'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
           cookieHeader,
         ),
-        'User-Agent': FAHttp.userAgent,
-        'Referer': 'https://www.furaffinity.net/view/$submissionId/',
-        'Origin': 'https://www.furaffinity.net',
+        'Referer': buildSubmissionViewUrl(submissionId),
+        'Origin': openPostFaOrigin,
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: <String, String>{
@@ -58,15 +101,14 @@ class OpenPostActionService {
     final cookieHeader = await _buildAuthCookieHeader(sfwEnabled: sfwEnabled);
     if (cookieHeader == null) return null;
 
-    final fullUrl = 'https://www.furaffinity.net$urlPath';
-    final response = await httpClient.post(
+    final fullUrl = buildOpenPostAbsolutePath(urlPath);
+    final response = await FAHttp.post(
       Uri.parse(fullUrl),
       headers: {
         'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
           cookieHeader,
         ),
-        'User-Agent': FAHttp.userAgent,
-        'Referer': 'https://www.furaffinity.net/user/$linkUsername/',
+        'Referer': buildOpenPostUserUrl(linkUsername),
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: {'key': keyValue},
@@ -82,13 +124,12 @@ class OpenPostActionService {
     final cookieHeader = await _buildAuthCookieHeader(sfwEnabled: sfwEnabled);
     if (cookieHeader == null) return null;
 
-    final response = await httpClient.get(
+    final response = await FAHttp.get(
       Uri.parse(url),
       headers: {
         'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
           cookieHeader,
         ),
-        'User-Agent': FAHttp.userAgent,
       },
     );
 
@@ -101,14 +142,13 @@ class OpenPostActionService {
     final cookieHeader = await _buildBasicAuthCookieHeader();
     if (cookieHeader == null) return null;
 
-    final response = await httpClient.post(
-      Uri.parse('https://www.furaffinity.net/controls/submissions/'),
+    final response = await FAHttp.post(
+      Uri.parse(openPostSubmissionControlsUrl),
       headers: {
         'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
           cookieHeader,
         ),
-        'User-Agent': FAHttp.userAgent,
-        'Referer': 'https://www.furaffinity.net/view/$submissionId/',
+        'Referer': buildSubmissionViewUrl(submissionId),
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: {
@@ -124,31 +164,9 @@ class OpenPostActionService {
       );
     }
 
-    final document = html_parser.parse(response.body);
-
-    final confirmInput = document.querySelector('button[name="confirm"]');
-    final confirmValue = confirmInput?.attributes['value'];
-    final deleteSubmissionsSubmitInput =
-        document.querySelector('input[name="delete_submissions_submit"]');
-    final deleteSubmissionsSubmitValue =
-        deleteSubmissionsSubmitInput?.attributes['value'];
-    final submissionIdsInput =
-        document.querySelector('input[name="submission_ids[]"]');
-    final submissionIdValue = submissionIdsInput?.attributes['value'];
-
-    final confirmationData = confirmValue == null ||
-            deleteSubmissionsSubmitValue == null ||
-            submissionIdValue == null
-        ? null
-        : OpenPostDeleteConfirmationData(
-            confirmValue: confirmValue,
-            deleteSubmissionsSubmitValue: deleteSubmissionsSubmitValue,
-            submissionIdValue: submissionIdValue,
-          );
-
     return OpenPostDeletePrepareResult(
       statusCode: response.statusCode,
-      confirmationData: confirmationData,
+      confirmationData: parseOpenPostDeleteConfirmation(response.body),
     );
   }
 
@@ -161,14 +179,13 @@ class OpenPostActionService {
     final cookieHeader = await _buildBasicAuthCookieHeader();
     if (cookieHeader == null) return null;
 
-    final response = await httpClient.post(
-      Uri.parse('https://www.furaffinity.net/controls/submissions/'),
+    final response = await FAHttp.post(
+      Uri.parse(openPostSubmissionControlsUrl),
       headers: {
         'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
           cookieHeader,
         ),
-        'User-Agent': FAHttp.userAgent,
-        'Referer': 'https://www.furaffinity.net/controls/submissions/',
+        'Referer': openPostSubmissionControlsUrl,
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: {
@@ -183,10 +200,7 @@ class OpenPostActionService {
       return false;
     }
 
-    final document = html_parser.parse(response.body);
-    final bodyText = document.body?.text.trim() ?? '';
-    return bodyText.isEmpty ||
-        bodyText.toLowerCase().contains('there are no submissions to list');
+    return isOpenPostDeletionConfirmed(response.body);
   }
 
   Future<String?> _buildAuthCookieHeader({required bool sfwEnabled}) async {
@@ -206,5 +220,22 @@ class OpenPostActionService {
       return null;
     }
     return 'a=$cookieA; b=$cookieB';
+  }
+
+  OpenPostActionResult _classifyActionStatus(
+    int? statusCode,
+    Set<int> successCodes,
+  ) {
+    if (statusCode == null) {
+      return const OpenPostActionResult(
+        status: OpenPostActionStatus.missingAuth,
+      );
+    }
+    return OpenPostActionResult(
+      status: successCodes.contains(statusCode)
+          ? OpenPostActionStatus.success
+          : OpenPostActionStatus.failure,
+      statusCode: statusCode,
+    );
   }
 }

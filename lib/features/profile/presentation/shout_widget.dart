@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter_html/flutter_html.dart' as html_pkg;
 import 'package:auto_size_text/auto_size_text.dart';
-import 'package:FANotifier/features/profile/domain/shout.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_screen.dart';
-import 'package:FANotifier/shared/utils/fa_link_handler.dart';
+import 'package:fanotifier/features/profile/domain/shout.dart';
+import 'package:fanotifier/features/profile/presentation/cached_profile_html.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_screen.dart';
+import 'package:fanotifier/shared/navigation/fa_link_handler.dart';
 
 class ShoutWidget extends StatefulWidget {
   final Shout shout;
@@ -13,15 +14,15 @@ class ShoutWidget extends StatefulWidget {
   final bool isSelected;
 
   const ShoutWidget({
-    Key? key,
+    super.key,
     required this.shout,
     this.onDelete,
     this.isSelectionMode = false,
     this.isSelected = false,
-  }) : super(key: key);
+  });
 
   @override
-  _ShoutWidgetState createState() => _ShoutWidgetState();
+  State<ShoutWidget> createState() => _ShoutWidgetState();
 }
 
 class _ShoutWidgetState extends State<ShoutWidget> {
@@ -132,8 +133,16 @@ class _ShoutWidgetState extends State<ShoutWidget> {
                                         if (widget
                                             .shout.iconBeforeUrls.isNotEmpty)
                                           ...widget.shout.iconBeforeUrls.map(
-                                              (url) => FaNetworkImage(url,
-                                                  width: 16, height: 16)),
+                                            (url) => Padding(
+                                              padding: const EdgeInsets.only(
+                                                  right: 4.0),
+                                              child: FaNetworkImage(
+                                                url,
+                                                width: 16,
+                                                height: 16,
+                                              ),
+                                            ),
+                                          ),
                                         Flexible(
                                           child: AutoSizeText(
                                             widget.shout.username,
@@ -148,8 +157,16 @@ class _ShoutWidgetState extends State<ShoutWidget> {
                                         if (widget
                                             .shout.iconAfterUrls.isNotEmpty)
                                           ...widget.shout.iconAfterUrls.map(
-                                              (url) => FaNetworkImage(url,
-                                                  width: 16, height: 16)),
+                                            (url) => Padding(
+                                              padding: const EdgeInsets.only(
+                                                  left: 4.0),
+                                              child: FaNetworkImage(
+                                                url,
+                                                width: 16,
+                                                height: 16,
+                                              ),
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -193,9 +210,11 @@ class _ShoutWidgetState extends State<ShoutWidget> {
                 ),
                 Padding(
                   padding: const EdgeInsets.only(top: 8.0, bottom: 1.0),
-                  child: html_pkg.Html(
-                    data: widget.shout.text,
-                    style: {
+                  child: CachedProfileHtml(
+                    cacheKey: widget.shout.text,
+                    child: html_pkg.Html(
+                      data: widget.shout.text,
+                      style: {
                       "body": html_pkg.Style(
                         margin: html_pkg.Margins.zero,
                         textAlign: TextAlign.left,
@@ -234,9 +253,9 @@ class _ShoutWidgetState extends State<ShoutWidget> {
                       ".bbcode_left": html_pkg.Style(
                         textAlign: TextAlign.left,
                       ),
-                    },
-                    onLinkTap: (url, _, __) => handleFALink(context, url!),
-                    extensions: [
+                      },
+                      onLinkTap: (url, _, _) => handleFALink(context, url!),
+                      extensions: [
                       html_pkg.TagExtension(
                         tagsToExtend: {"i"},
                         builder: (html_pkg.ExtensionContext context) {
@@ -373,7 +392,8 @@ class _ShoutWidgetState extends State<ShoutWidget> {
                           );
                         },
                       ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 Padding(

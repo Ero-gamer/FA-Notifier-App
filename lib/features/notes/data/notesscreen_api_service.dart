@@ -5,19 +5,22 @@ import 'dart:io';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
-import 'package:FANotifier/features/notes/domain/message_model.dart';
-import 'package:FANotifier/features/notifications/domain/notification_counts.dart';
-import 'package:FANotifier/core/utils/utils.dart';
-import 'package:FANotifier/shared/utils/notes_notifications_text_edit.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/features/notes/domain/message_model.dart';
+import 'package:fanotifier/features/notes/domain/notes_trash_repository.dart';
+import 'package:fanotifier/shared/fa/domain/notification_counts.dart';
+import 'package:fanotifier/core/utils/utils.dart';
+import 'package:fanotifier/shared/utils/notes_notifications_text_edit.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/network/fa_request_coordinator.dart';
+import 'package:fanotifier/shared/fa/fa_system_message_parser.dart';
 
 class NotesPageSnapshot {
   const NotesPageSnapshot({
@@ -29,7 +32,7 @@ class NotesPageSnapshot {
   final NotificationCounts? topbarCounts;
 }
 
-class NotesApiService {
+class NotesApiService implements NotesTrashRepository {
   NotesApiService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ??
@@ -53,6 +56,9 @@ class NotesApiService {
       ..connectionTimeout = const Duration(seconds: 20);
     final client = IOClient(ioHttp);
     try {
+      await FaRequestCoordinator.instance.waitForTurn(
+        label: 'GET $url',
+      );
       final resp = await client.get(
         Uri.parse(url),
         headers: {
@@ -65,6 +71,11 @@ class NotesApiService {
               'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
         },
       ).timeout(const Duration(seconds: 30));
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: resp.statusCode,
+        headers: resp.headers,
+        responseBody: resp.statusCode == 403 ? resp.body : null,
+      );
       return resp;
     } finally {
       client.close();
@@ -105,6 +116,17 @@ class NotesApiService {
 
         if (resp.statusCode == 200) {
           final decoded = utf8.decode(resp.bodyBytes, allowMalformed: true);
+          final faMessage = parseFaSystemMessage(decoded);
+          if (faMessage != null) {
+            if (faMessage.isMaintenanceOrUnavailable) {
+              FaRequestCoordinator.instance.recordMaintenanceOrUnavailable(
+                message: faMessage.message,
+                retryAfter: faMessage.retryAfter,
+              );
+              throw FaMaintenanceUnavailableException(faMessage.message);
+            }
+            throw Exception(faMessage.message);
+          }
           final doc = html_parser.parse(decoded);
           return NotesPageSnapshot(
             messages: _parseMessages(doc),
@@ -137,6 +159,8 @@ class NotesApiService {
         await Future.delayed(backoff);
         backoff *= 2;
         continue;
+      } on FaMaintenanceUnavailableException {
+        rethrow;
       } catch (e) {
         throw Exception('Error fetching page $page: $e');
       }
@@ -292,8 +316,10 @@ class NotesApiService {
         [Cookie('a', cookieA), Cookie('b', cookieB)],
       ),
     );
+    final url = 'https://www.furaffinity.net$link';
+    await FaRequestCoordinator.instance.waitForTurn(label: 'GET $url');
     final resp = await dio.get(
-      'https://www.furaffinity.net$link',
+      url,
       options: Options(
         responseType: ResponseType.plain,
         headers: {
@@ -303,8 +329,12 @@ class NotesApiService {
           HttpHeaders.connectionHeader: 'close',
         },
         validateStatus: (status) =>
-            status != null && status >= 200 && status < 400,
+            status != null && status >= 200 && status < 600,
       ),
+    );
+    FaRequestCoordinator.instance.recordHttpStatus(
+      statusCode: resp.statusCode,
+      responseBody: resp.statusCode == 403 ? resp.data : null,
     );
     if (resp.statusCode == 200) {
       final doc = html_parser.parse(resp.data);
@@ -363,17 +393,20 @@ class NotesApiService {
   }
 
   /// Fetches trash notes. Uses folder=trash in cookie with /msg/pms/.
+  @override
   Future<List<Message>> fetchTrashPage({required int page}) async {
     return fetchNotesPage(folder: 'trash', page: page);
   }
 
   /// Restores notes from Trash. POST with move_to=restore, folder=trash in cookie.
+  @override
   Future<void> restoreNotesFromTrash({required List<String> ids}) async {
     if (ids.isEmpty) return;
     await _moveNotesInTrash(ids: ids, moveTo: 'restore');
   }
 
   /// Permanently deletes notes from Trash. POST with move_to=delete, folder=trash in cookie.
+  @override
   Future<void> deleteNotesPermanently({required List<String> ids}) async {
     if (ids.isEmpty) return;
     await _moveNotesInTrash(ids: ids, moveTo: 'delete');
@@ -390,36 +423,24 @@ class NotesApiService {
     }
     final body = 'manage_notes=1&move_to=$moveTo&'
         '${ids.map((id) => 'items[]=${Uri.encodeComponent(id)}').join('&')}';
-    final ioHttp = HttpClient()
-      ..idleTimeout = Duration.zero
-      ..connectionTimeout = const Duration(seconds: 20);
-    final client = IOClient(ioHttp);
-    try {
-      final resp = await client
-          .post(
-            Uri.parse('https://www.furaffinity.net/msg/pms/'),
-            headers: {
-              'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
-                'a=$cookieA; b=$cookieB; folder=trash',
-              ),
-              'User-Agent': FAHttp.userAgent,
-              HttpHeaders.connectionHeader: 'close',
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'Accept':
-                  'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-              'Referer':
-                  'https://www.furaffinity.net/controls/switchbox/trash/',
-              'Origin': 'https://www.furaffinity.net',
-            },
-            body: body,
-          )
-          .timeout(const Duration(seconds: 30));
-      if (resp.statusCode != 200 && resp.statusCode != 302) {
-        throw Exception('$moveTo request failed: ${resp.statusCode}');
-      }
-    } finally {
-      client.close();
-      ioHttp.close(force: true);
+    final resp = await FAHttp.post(
+      Uri.parse('https://www.furaffinity.net/msg/pms/'),
+      headers: {
+        'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
+          'a=$cookieA; b=$cookieB; folder=trash',
+        ),
+        HttpHeaders.connectionHeader: 'close',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept':
+            'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Referer': 'https://www.furaffinity.net/controls/switchbox/trash/',
+        'Origin': 'https://www.furaffinity.net',
+      },
+      body: body,
+      timeout: const Duration(seconds: 30),
+    );
+    if (resp.statusCode != 200 && resp.statusCode != 302) {
+      throw Exception('$moveTo request failed: ${resp.statusCode}');
     }
   }
 
@@ -437,35 +458,24 @@ class NotesApiService {
     }
     final body = 'manage_notes=1&move_to=trash&'
         '${ids.map((id) => 'items[]=${Uri.encodeComponent(id)}').join('&')}';
-    final ioHttp = HttpClient()
-      ..idleTimeout = Duration.zero
-      ..connectionTimeout = const Duration(seconds: 20);
-    final client = IOClient(ioHttp);
-    try {
-      final resp = await client
-          .post(
-            Uri.parse('https://www.furaffinity.net/msg/pms/'),
-            headers: {
-              'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
-                'a=$cookieA; b=$cookieB; folder=$folder',
-              ),
-              'User-Agent': FAHttp.userAgent,
-              HttpHeaders.connectionHeader: 'close',
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'Accept':
-                  'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-              'Referer': 'https://www.furaffinity.net/msg/pms/',
-              'Origin': 'https://www.furaffinity.net',
-            },
-            body: body,
-          )
-          .timeout(const Duration(seconds: 30));
-      if (resp.statusCode != 200 && resp.statusCode != 302) {
-        throw Exception('Trash request failed: ${resp.statusCode}');
-      }
-    } finally {
-      client.close();
-      ioHttp.close(force: true);
+    final resp = await FAHttp.post(
+      Uri.parse('https://www.furaffinity.net/msg/pms/'),
+      headers: {
+        'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
+          'a=$cookieA; b=$cookieB; folder=$folder',
+        ),
+        HttpHeaders.connectionHeader: 'close',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept':
+            'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Referer': 'https://www.furaffinity.net/msg/pms/',
+        'Origin': 'https://www.furaffinity.net',
+      },
+      body: body,
+      timeout: const Duration(seconds: 30),
+    );
+    if (resp.statusCode != 200 && resp.statusCode != 302) {
+      throw Exception('Trash request failed: ${resp.statusCode}');
     }
   }
 }

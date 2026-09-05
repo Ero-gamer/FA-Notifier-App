@@ -1,50 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
-
-/// Model representing a single notification item.
-class NotificationItem {
-  final String id;
-  final String content;
-  final String? username;
-  final String? submissionId;
-  final String? journalId;
-  final String? url;
-  String? avatarUrl;
-  final String date;       // e.g. "3 weeks ago"
-  final String fullDate;   // e.g. "Feb 16, 2025 05:34 PM"
-  bool isChecked;
-
-  NotificationItem({
-    required this.id,
-    required this.content,
-    this.username,
-    this.submissionId,
-    this.journalId,
-    this.url,
-    this.avatarUrl,
-    required this.date,
-    required this.fullDate,
-    this.isChecked = false,
-  });
-}
-
-/// Model representing a notification section (e.g. "Shouts", "Watches").
-class NotificationSection {
-  final String title;
-  final String formAction;
-  List<NotificationItem> items;
-
-  NotificationSection({
-    required this.title,
-    required this.formAction,
-    required this.items,
-  });
-}
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/network/fa_request_coordinator.dart';
+import 'package:fanotifier/features/notifications/domain/fa_notification_models.dart';
+import 'package:fanotifier/features/notifications/data/notification_removal_request_builder.dart';
 
 /// Provider managing notifications from Fur Affinity.
 class NotificationsProvider with ChangeNotifier {
@@ -87,7 +50,7 @@ class NotificationsProvider with ChangeNotifier {
     _dio.options.headers['Accept-Language'] = 'en-US,en;q=0.9,ru;q=0.8';
     _dio.options.followRedirects = false;
     _dio.options.validateStatus = (status) {
-      return status != null && status >= 200 && status < 400;
+      return status != null && status >= 200 && status < 600;
     };
   }
 
@@ -105,8 +68,10 @@ class NotificationsProvider with ChangeNotifier {
       }
 
 
+      const url = 'https://www.furaffinity.net/msg/others/';
+      await FaRequestCoordinator.instance.waitForTurn(label: 'GET $url');
       final response = await _dio.get(
-        'https://www.furaffinity.net/msg/others/',
+        url,
         options: Options(
           headers: {
             'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
@@ -115,6 +80,10 @@ class NotificationsProvider with ChangeNotifier {
             'Referer': 'https://www.furaffinity.net/msg/others/',
           },
         ),
+      );
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: response.statusCode,
+        responseBody: response.statusCode == 403 ? response.data : null,
       );
 
       debugPrint("[fetchNotifications] Response code: ${response.statusCode}");
@@ -401,6 +370,7 @@ class NotificationsProvider with ChangeNotifier {
 
       final profileUrl = 'https://www.furaffinity.net/user/$currentUsername/';
       debugPrint("[_fetchProfileShouts] GET $profileUrl");
+      await FaRequestCoordinator.instance.waitForTurn(label: 'GET $profileUrl');
       final resp = await _dio.get(
         profileUrl,
         options: Options(
@@ -411,6 +381,10 @@ class NotificationsProvider with ChangeNotifier {
             'Referer': profileUrl,
           },
         ),
+      );
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: resp.statusCode,
+        responseBody: resp.statusCode == 403 ? resp.data : null,
       );
       debugPrint("[_fetchProfileShouts] code: ${resp.statusCode}");
       if (resp.statusCode != 200) return;
@@ -506,41 +480,17 @@ class NotificationsProvider with ChangeNotifier {
       }
 
       final titleLower = sections[sectionIndex].title.toLowerCase();
-      final formData = <String, dynamic>{};
+      final fields = buildSelectedNotificationRemovalFields(
+        sections[sectionIndex].title,
+        selectedItems.map((item) => item.id),
+      );
+      final dioFormData = buildNotificationFormData(fields);
 
-      if (titleLower.contains('shouts')) {
-        formData['remove-shouts'] = 'Remove Selected Shouts';
-        formData['shouts'] = selectedItems.map((x) => x.id).toList();
-      } else if (titleLower.contains('watches')) {
-        formData['remove-watches'] = 'Remove Selected Watches';
-        formData['watches'] = selectedItems.map((x) => x.id).toList();
-      } else if (titleLower.contains('submission comments')) {
-        formData['remove-submission-comments'] = 'Remove Selected Comments';
-        formData['comments-submissions'] = selectedItems.map((x) => x.id).toList();
-      } else if (titleLower.contains('journal comments')) {
-        formData['remove-journal-comments'] = 'Remove Selected Comments';
-        formData['comments-journals'] = selectedItems.map((x) => x.id).toList();
-      } else if (titleLower.contains('favorites')) {
-        formData['remove-favorites'] = 'Remove Selected Favorites';
-        formData['favorites'] = selectedItems.map((x) => x.id).toList();
-      } else if (titleLower.contains('journals')) {
-        formData['remove-journals'] = 'Remove Selected Journals';
-        formData['journals'] = selectedItems.map((x) => x.id).toList();
-      }
-
-      final dioFormData = FormData();
-      formData.forEach((k, v) {
-        if (v is List) {
-          for (var val in v) {
-            dioFormData.fields.add(MapEntry('$k[]', val));
-          }
-        } else {
-          dioFormData.fields.add(MapEntry(k, v));
-        }
-      });
-
+      final url =
+          'https://www.furaffinity.net${sections[sectionIndex].formAction}';
+      await FaRequestCoordinator.instance.waitForTurn(label: 'POST $url');
       final response = await _dio.post(
-        'https://www.furaffinity.net${sections[sectionIndex].formAction}',
+        url,
         data: dioFormData,
         options: Options(
           headers: {
@@ -551,6 +501,10 @@ class NotificationsProvider with ChangeNotifier {
             ),
           },
         ),
+      );
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: response.statusCode,
+        responseBody: response.statusCode == 403 ? response.data : null,
       );
 
       if (titleLower.contains('shouts')) {
@@ -641,32 +595,18 @@ class NotificationsProvider with ChangeNotifier {
         throw Exception('Authentication cookies not found.');
       }
 
-      final tLower = sections[sectionIndex].title.toLowerCase();
-      final formData = <String, dynamic>{};
-
-      if (tLower.contains('watches')) {
-        formData['nuke-watches'] = 'Nuke Watches';
-      } else if (tLower.contains('submission comments')) {
-        formData['nuke-submission-comments'] = 'Nuke Submission Comments';
-      } else if (tLower.contains('journal comments')) {
-        formData['nuke-journal-comments'] = 'Nuke Journal Comments';
-      } else if (tLower.contains('shouts')) {
-        formData['nuke-shouts'] = 'Nuke Shouts';
-      } else if (tLower.contains('favorites')) {
-        formData['nuke-favorites'] = 'Nuke Favorites';
-      } else if (tLower.contains('journals')) {
-        formData['nuke-journals'] = 'Nuke Journals';
-      } else {
+      final fields =
+          buildNotificationNukeFields(sections[sectionIndex].title);
+      if (fields.isEmpty) {
         throw Exception('Unknown section type for nuking: ${sections[sectionIndex].title}');
       }
+      final dioFormData = buildNotificationFormData(fields);
 
-      final dioFormData = FormData();
-      formData.forEach((k, v) {
-        dioFormData.fields.add(MapEntry(k, v));
-      });
-
+      final url =
+          'https://www.furaffinity.net${sections[sectionIndex].formAction}';
+      await FaRequestCoordinator.instance.waitForTurn(label: 'POST $url');
       final response = await _dio.post(
-        'https://www.furaffinity.net${sections[sectionIndex].formAction}',
+        url,
         data: dioFormData,
         options: Options(
           headers: {
@@ -677,6 +617,10 @@ class NotificationsProvider with ChangeNotifier {
             ),
           },
         ),
+      );
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: response.statusCode,
+        responseBody: response.statusCode == 403 ? response.data : null,
       );
       if (response.statusCode == 302) {
         sections[sectionIndex].items.clear();
@@ -710,44 +654,17 @@ class NotificationsProvider with ChangeNotifier {
         final items = sections[i].items;
         if (items.isEmpty) continue;
 
-        final headingLower = sections[i].title.toLowerCase();
-        final formData = <String, dynamic>{};
+        final fields = buildSelectedNotificationRemovalFields(
+          sections[i].title,
+          items.map((item) => item.id),
+        );
+        if (fields.isEmpty) continue;
+        final dioFormData = buildNotificationFormData(fields);
 
-        if (headingLower.contains('shouts')) {
-          formData['remove-shouts'] = 'Remove Selected Shouts';
-          formData['shouts'] = items.map((x) => x.id).toList();
-        } else if (headingLower.contains('watches')) {
-          formData['remove-watches'] = 'Remove Selected Watches';
-          formData['watches'] = items.map((x) => x.id).toList();
-        } else if (headingLower.contains('submission comments')) {
-          formData['remove-submission-comments'] = 'Remove Selected Comments';
-          formData['comments-submissions'] = items.map((x) => x.id).toList();
-        } else if (headingLower.contains('journal comments')) {
-          formData['remove-journal-comments'] = 'Remove Selected Comments';
-          formData['comments-journals'] = items.map((x) => x.id).toList();
-        } else if (headingLower.contains('favorites')) {
-          formData['remove-favorites'] = 'Remove Selected Favorites';
-          formData['favorites'] = items.map((x) => x.id).toList();
-        } else if (headingLower.contains('journals')) {
-          formData['remove-journals'] = 'Remove Selected Journals';
-          formData['journals'] = items.map((x) => x.id).toList();
-        } else {
-          continue;
-        }
-
-        final dioFormData = FormData();
-        formData.forEach((k, val) {
-          if (val is List) {
-            for (var v in val) {
-              dioFormData.fields.add(MapEntry('$k[]', v));
-            }
-          } else {
-            dioFormData.fields.add(MapEntry(k, val));
-          }
-        });
-
+        final url = 'https://www.furaffinity.net${sections[i].formAction}';
+        await FaRequestCoordinator.instance.waitForTurn(label: 'POST $url');
         final resp = await _dio.post(
-          'https://www.furaffinity.net${sections[i].formAction}',
+          url,
           data: dioFormData,
           options: Options(
             headers: {
@@ -758,6 +675,10 @@ class NotificationsProvider with ChangeNotifier {
               ),
             },
           ),
+        );
+        FaRequestCoordinator.instance.recordHttpStatus(
+          statusCode: resp.statusCode,
+          responseBody: resp.statusCode == 403 ? resp.data : null,
         );
         if (resp.statusCode == 302) {
           sections[i].items.clear();

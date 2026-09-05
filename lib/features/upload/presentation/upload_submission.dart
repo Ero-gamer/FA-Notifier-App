@@ -1,45 +1,48 @@
 // lib/screens/upload_submission_screen.dart
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:FANotifier/shared/widgets/tags_and_codes_webview_widget.dart';
-import 'package:FANotifier/features/submissions/presentation/openpost.dart';
-import 'package:FANotifier/features/upload/data/upload_file_webview_scripts.dart';
-import 'package:FANotifier/features/upload/data/upload_js_result_decoder.dart';
-import 'package:FANotifier/features/upload/data/upload_page_webview_scripts.dart';
-import 'package:FANotifier/features/upload/data/upload_submission_navigation_service.dart';
-import 'package:FANotifier/features/upload/data/upload_template_js_builder.dart';
-import 'package:FANotifier/features/upload/data/submission_template_store.dart';
-import 'package:FANotifier/features/upload/domain/submission_template.dart';
-import 'package:FANotifier/features/upload/presentation/submission_templates_screen.dart';
-import 'package:FANotifier/shared/fa/fa_webview_cookie_service.dart';
+import 'package:fanotifier/shared/widgets/tags_and_codes_webview_widget.dart';
+import 'package:fanotifier/features/submissions/presentation/openpost.dart';
+import 'package:fanotifier/features/upload/domain/submission_template.dart';
+import 'package:fanotifier/features/upload/domain/submission_template_repository.dart';
+import 'package:fanotifier/features/upload/domain/upload_file_picker_gateway.dart';
+import 'package:fanotifier/features/image_tools/domain/image_optimizer_models.dart';
+import 'package:fanotifier/features/image_tools/presentation/image_optimizer_launcher.dart';
+import 'package:fanotifier/features/upload/domain/upload_navigation_repository.dart';
+import 'package:fanotifier/features/upload/domain/upload_permission_gateway.dart';
+import 'package:fanotifier/features/upload/domain/upload_webview_results.dart';
+import 'package:fanotifier/features/upload/domain/upload_webview_script_repository.dart';
+import 'package:fanotifier/features/upload/domain/upload_webview_session_gateway.dart';
+import 'package:fanotifier/features/upload/presentation/submission_templates_screen.dart';
+import 'package:fanotifier/features/upload/presentation/upload_webview_bridge.dart';
+import 'package:provider/provider.dart';
+import 'package:fanotifier/core/analytics/app_analytics.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
 
 class UploadSubmissionScreen extends StatefulWidget {
-  const UploadSubmissionScreen({Key? key}) : super(key: key);
+  const UploadSubmissionScreen({super.key});
 
   @override
-  _UploadSubmissionScreenState createState() => _UploadSubmissionScreenState();
+  State<UploadSubmissionScreen> createState() =>
+      _UploadSubmissionScreenState();
 }
 
 class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with TickerProviderStateMixin {
   static const Color _accent = Color(0xFFE09321);
 
-  final UploadJsResultDecoder _jsResultDecoder = const UploadJsResultDecoder();
-  final UploadSubmissionNavigationService _navigationService =
-      const UploadSubmissionNavigationService();
-  final SubmissionTemplateStore _templateStore = SubmissionTemplateStore();
-  late final FAWebViewCookieService _webViewCookieService;
+  late final UploadWebViewBridge _webViewBridge;
+  late final UploadPermissionGateway _permissionGateway;
+  late final UploadFilePickerGateway _filePickerGateway;
+  late final UploadNavigationRepository _navigationRepository;
+  late final SubmissionTemplateRepository _templateRepository;
+  late final UploadWebViewSessionGateway _webViewSessionGateway;
 
-  String get initialUrl => _navigationService.initialUrl;
-  String get finalizeUrl => _navigationService.finalizeUrl;
-  InAppWebViewController? _webViewController;
+  String get initialUrl => _navigationRepository.initialUrl;
+  String get finalizeUrl => _navigationRepository.finalizeUrl;
   final GlobalKey webViewKey = GlobalKey();
 
   bool _isWaitingToOpenSubmission = false;
@@ -55,15 +58,18 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
   late final Animation<double> _toolsMenuFade;
   late final Animation<Offset> _toolsMenuSlide;
 
-  List<int>? _uploadedFileBytes;
-  // ignore: unused_field
-  String? _uploadedFileName;
-
   @override
   void initState() {
     super.initState();
-    _webViewCookieService = const FAWebViewCookieService();
-    _requestPermissions();
+    _webViewBridge = UploadWebViewBridge(
+      scriptRepository: context.read<UploadWebViewScriptRepository>(),
+    );
+    _permissionGateway = context.read<UploadPermissionGateway>();
+    _filePickerGateway = context.read<UploadFilePickerGateway>();
+    _navigationRepository = context.read<UploadNavigationRepository>();
+    _templateRepository = context.read<SubmissionTemplateRepository>();
+    _webViewSessionGateway = context.read<UploadWebViewSessionGateway>();
+    _permissionGateway.requestInitialPermissions();
 
     _toolsMenuController = AnimationController(
       vsync: this,
@@ -81,19 +87,13 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
 
   }
 
-  Future<void> _requestPermissions() async {
-    if (Platform.isAndroid) {
-      await [
-        Permission.storage,
-        Permission.photos,
-      ].request();
-    }
-  }
-
   void _setFinalizeReady(bool value) {
     if (!mounted) return;
     if (_isFinalizeReady == value) return;
     setState(() => _isFinalizeReady = value);
+    appAnalytics.logScreen(
+      value ? AppScreens.finalizeSubmission : AppScreens.uploadSubmission,
+    );
     if (!value) {
       _closeToolsMenu();
     }
@@ -131,13 +131,14 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
     if (url == null) return;
 
     debugPrint("Page loading: $url");
-    _setFinalizeReady(_navigationService.isFinalizeUrl(url));
+    _setFinalizeReady(_navigationRepository.isFinalizeUrl(url));
 
     // Prevent double-triggering
-    if (url.contains('upload-successful') && !_isProcessingUploadSuccess) {
+    if (_navigationRepository.isUploadSuccessfulUrl(url) &&
+        !_isProcessingUploadSuccess) {
       _isProcessingUploadSuccess = true;
 
-      final submissionId = _navigationService.extractSubmissionId(url);
+      final submissionId = _navigationRepository.extractSubmissionId(url);
 
       if (submissionId != null) {
 
@@ -161,19 +162,15 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
       } else {
         _isProcessingUploadSuccess = false;
       }
-    } else if (_navigationService.isInitialSubmitUrl(url)) {
+    } else if (_navigationRepository.isInitialSubmitUrl(url)) {
       await _injectInitialCss();
-    } else if (_navigationService.isFinalizeUrl(url)) {
+    } else if (_navigationRepository.isFinalizeUrl(url)) {
       await _injectFinalizeCss();
     }
   }
 
   Future<void> _wrapSelection(String tag) async {
-    if (_webViewController == null) return;
-
-    await _webViewController!.evaluateJavascript(
-      source: buildUploadWrapSelectionScript(tag),
-    );
+    await _webViewBridge.wrapSelection(tag);
   }
 
   ContextMenu _buildContextMenu() {
@@ -221,19 +218,11 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
   }
 
   Future<void> _injectInitialCss() async {
-    if (_webViewController == null) return;
-
-    await _webViewController!.evaluateJavascript(
-      source: buildUploadInitialPageScript(isIOS: Platform.isIOS),
-    );
+    await _webViewBridge.injectInitialPage(isIOS: Platform.isIOS);
   }
 
   Future<void> _injectFinalizeCss() async {
-    if (_webViewController == null) return;
-
-    await _webViewController!.evaluateJavascript(
-      source: buildUploadFinalizePageScript(isIOS: Platform.isIOS),
-    );
+    await _webViewBridge.injectFinalizePage(isIOS: Platform.isIOS);
   }
 
   void _showSnack(String message, {required bool isError}) {
@@ -249,18 +238,10 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
   }
 
   Future<void> _clearFinalizeFormToDefaults() async {
-    if (_webViewController == null) return;
     try {
-      final res = await _webViewController!.evaluateJavascript(
-        source: buildClearFinalizeFormScript(),
-      );
-
-      final map = _jsResultDecoder.decodeMap(res);
-      if (map == null) {
-        _showSnack('Failed to clear form.', isError: true);
-        return;
-      }
-      if (map['ok'] == true) {
+      final result = await _webViewBridge.clearFinalizeForm();
+      if (result.status == UploadClearFormStatus.unavailable) return;
+      if (result.status == UploadClearFormStatus.cleared) {
         _showSnack('Form cleared.', isError: false);
       } else {
         _showSnack('Failed to clear form.', isError: true);
@@ -271,35 +252,8 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
   }
 
   Future<SubmissionTemplateFields?> _readFinalizeFields() async {
-    if (_webViewController == null) return null;
-    try {
-      final res = await _webViewController!.evaluateJavascript(
-        source: buildReadSubmissionTemplateFieldsScript(),
-      );
-
-      final map = _jsResultDecoder.decodeMap(res);
-      if (map == null) {
-        debugPrint('Failed to decode JavaScript result');
-        return null;
-      }
-
-      if (map['ok'] != true) {
-        final error = map['error'] ?? 'Unknown error';
-        debugPrint('JavaScript error reading form: $error');
-        return null;
-      }
-
-      final fields = parseSubmissionTemplateFieldsFromJsMap(map);
-      if (fields == null) {
-        debugPrint('Fields is not a Map: ${map['fields']}');
-        return null;
-      }
-
-      return fields;
-    } catch (e) {
-      debugPrint('Exception in _readFinalizeFields: $e');
-      return null;
-    }
+    final result = await _webViewBridge.readFinalizeFields();
+    return result.fields;
   }
 
   Future<String?> _promptTemplateName() async {
@@ -382,17 +336,10 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
         return;
       }
 
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final template = SubmissionTemplate(
-        id: now.toString(),
+      await _templateRepository.saveTemplate(
         name: trimmed,
-        updatedAtMs: now,
         fields: fields,
       );
-
-      debugPrint('Saving template: ${template.name} (id: ${template.id})');
-      await _templateStore.upsertTemplate(template);
-      debugPrint('Template saved successfully');
 
       if (!mounted) return;
       _showSnack('Template saved.', isError: false);
@@ -408,7 +355,11 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
     final selected = await Navigator.push<SubmissionTemplate?>(
       context,
       MaterialPageRoute(
-        builder: (context) => SubmissionTemplatesScreen(store: _templateStore),
+        settings:
+            const AnalyticsRouteSettings(AppScreens.submissionTemplates),
+        builder: (context) => SubmissionTemplatesScreen(
+          repository: _templateRepository,
+        ),
       ),
     );
 
@@ -418,26 +369,17 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
 
   Future<void> _applyTemplate(SubmissionTemplate template) async {
     try {
-      final res = await _webViewController!.evaluateJavascript(
-        source: buildApplySubmissionTemplateScript(template.fields),
-      );
-
-      final map = _jsResultDecoder.decodeMap(res);
-      if (map == null) {
+      final result = await _webViewBridge.applyTemplate(template.fields);
+      if (result.status == UploadTemplateApplyStatus.failed) {
         _showSnack('Failed to apply template.', isError: true);
         return;
       }
 
-      final ok = map['ok'] == true;
-      final failed = (map['failed'] is List) ? (map['failed'] as List).whereType<String>().toList() : <String>[];
-
-      if (!ok) {
-        _showSnack('Failed to apply template.', isError: true);
-        return;
-      }
-
-      if (failed.isNotEmpty) {
-        _showSnack('Could not apply: ${failed.join(', ')}', isError: true);
+      if (result.status == UploadTemplateApplyStatus.partiallyApplied) {
+        _showSnack(
+          'Could not apply: ${result.failedFields.join(', ')}',
+          isError: true,
+        );
       } else {
         _showSnack('Template applied.', isError: false);
       }
@@ -592,8 +534,8 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
       initialSettings: settings,
       contextMenu: _buildContextMenu(),
       onWebViewCreated: (controller) async {
-        _webViewController = controller;
-        await _webViewCookieService.setCookies();
+        _webViewBridge.attach(controller);
+        await _webViewSessionGateway.setCookies();
 
         controller.addJavaScriptHandler(
           handlerName: 'selectFile',
@@ -604,7 +546,7 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
       },
 
       onLoadStart: (controller, uri) async {
-        _webViewController = controller;
+        _webViewBridge.attach(controller);
         await _handleLoadUrl(uri?.toString());
       },
       onLoadStop: (controller, uri) async {
@@ -615,22 +557,11 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
       shouldOverrideUrlLoading: (controller, navigationAction) async {
         final uri = navigationAction.request.url;
 
-        if (Platform.isIOS && uri != null) {
-          final blockedHosts = {
-            'www15.smartadserver.com',
-            'securepubads.g.doubleclick.net',
-            'cdn.playwire.com',
-            'z.moatads.com',
-            'pagead2.googlesyndication.com',
-            'cdn.intergient.com',
-            'cdn.intergi.com',
-            'config.playwire.com',
-          };
-
-          if (blockedHosts.contains(uri.host)) {
-            debugPrint('Blocking ad/tracker request on iOS: ${uri.host}');
-            return NavigationActionPolicy.CANCEL;
-          }
+        if (Platform.isIOS &&
+            uri != null &&
+            _navigationRepository.shouldBlockIosHost(uri.host)) {
+          debugPrint('Blocking ad/tracker request on iOS: ${uri.host}');
+          return NavigationActionPolicy.CANCEL;
         }
 
 
@@ -640,11 +571,7 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
   }
 
   Future<void> _injectFilePickerHandler() async {
-    if (_webViewController == null) return;
-
-    await _webViewController!.evaluateJavascript(
-      source: buildUploadFilePickerHandlerScript(),
-    );
+    await _webViewBridge.injectFilePickerHandler();
   }
 
   Future<void> _selectAndInjectFile() async {
@@ -701,56 +628,87 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
 
       if (source == null) return;
 
-      File? selectedFile;
-      String? fileName;
-
-      if (source == 'files') {
-        final file = await FilePicker.pickFile(
-          type: FileType.custom,
-          allowedExtensions: ['jpg', 'jpeg', 'png', 'gif'],
-        );
-
-        if (file == null) return;
-
-        fileName = file.name;
-        _uploadedFileBytes = (await file.readAsBytes()).toList();
-      } else if (source == 'gallery') {
-        final ImagePicker picker = ImagePicker();
-        final XFile? pickedFile = await picker.pickImage(
-          source: ImageSource.gallery,
-        );
-
-        if (pickedFile == null) return;
-
-        selectedFile = File(pickedFile.path);
-        fileName = pickedFile.name;
-        _uploadedFileBytes = await selectedFile.readAsBytes();
-      }
-
-      if (_uploadedFileBytes == null || fileName == null) {
+      if (source != 'files' && source != 'gallery') {
         debugPrint('Failed to read file bytes');
         return;
       }
 
-      _uploadedFileName = fileName;
-      final base64Data = base64Encode(_uploadedFileBytes!);
+      final selectedFile = source == 'files'
+          ? await _filePickerGateway.pickFile()
+          : await _filePickerGateway.pickGalleryImage();
+      if (selectedFile == null) return;
 
+      await _webViewBridge.injectFile(selectedFile);
 
-      final extension = fileName.split('.').last.toLowerCase();
-
-      await _webViewController!.evaluateJavascript(
-        source: buildUploadFileInputScript(
-          base64Data: base64Data,
-          fileName: fileName,
-          extension: extension,
-          returnResult: false,
-        ),
-      );
-
-      debugPrint('File loaded successfully: $fileName');
+      debugPrint('File loaded successfully: ${selectedFile.fileName}');
     } catch (e) {
       debugPrint('Error selecting file: $e');
     }
+  }
+
+  Future<void> _optimizeAndInjectImage() async {
+    final inputName = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Optimize which image?'),
+        content: const Text('Choose the upload field that should receive the saved changed copy.'),
+        actions: [
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: _accent),
+            onPressed: () => Navigator.of(context).pop('submission'),
+            child: const Text('Main Artwork'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: _accent),
+            onPressed: () => Navigator.of(context).pop('thumbnail'),
+            child: const Text('Custom Thumbnail'),
+          ),
+        ],
+      ),
+    );
+    if (inputName == null || !mounted) return;
+    final constraints = inputName == 'submission'
+        ? const ImageOptimizationConstraints(
+            title: 'Optimize Main Artwork',
+            allowedFormats: {
+              ImageOutputFormat.jpeg,
+              ImageOutputFormat.png,
+              ImageOutputFormat.gif,
+            },
+            maxBytes: 10 * 1024 * 1024,
+            maxMegapixels: 3.7,
+            maxMegapixelEquivalentWidth: 2560,
+            maxMegapixelEquivalentHeight: 1440,
+          )
+        : const ImageOptimizationConstraints(
+            title: 'Optimize Custom Thumbnail',
+            allowedFormats: {
+              ImageOutputFormat.jpeg,
+              ImageOutputFormat.png,
+              ImageOutputFormat.gif,
+            },
+            maxBytes: 10 * 1024 * 1024,
+          );
+    final selected = await pickAndOptimizeImage(
+      context,
+      _filePickerGateway,
+      constraints,
+    );
+    if (selected == null || !mounted) return;
+    final injected = await _webViewBridge.injectFile(
+      selected,
+      inputName: inputName,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          injected
+              ? '${selected.fileName} was added to ${inputName == 'submission' ? 'Main Artwork' : 'Custom Thumbnail'}.'
+              : 'That upload field is not available on the current page.',
+        ),
+      ),
+    );
   }
 
   @override
@@ -793,6 +751,14 @@ class _UploadSubmissionScreenState extends State<UploadSubmissionScreen> with Ti
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                IconButton(
+                  tooltip: 'Resize or compress an image',
+                  onPressed: _optimizeAndInjectImage,
+                  icon: const Icon(
+                    Icons.photo_size_select_small,
+                    color: _accent,
+                  ),
+                ),
                 Transform.translate(
                   offset: _isFinalizeReady
                       ? const Offset(14.0, 0)

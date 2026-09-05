@@ -1,16 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter_html/flutter_html.dart' as html_pkg;
-import 'package:flutter/material.dart';
+import 'package:flutter_linkify/flutter_linkify.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
-import 'package:FANotifier/features/notes/data/note_reply_service.dart';
-import 'package:FANotifier/features/notes/data/note_reply_webview_cookie_service.dart';
-import 'package:FANotifier/features/notes/data/note_reply_webview_navigation_service.dart';
-import 'package:FANotifier/features/notes/data/note_reply_webview_scripts.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/utils/fa_link_handler.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/shared/widgets/confirm_close_dialog.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:fanotifier/features/notes/domain/note_reply_repository.dart';
+import 'package:fanotifier/features/notes/domain/note_reply_webview_gateway.dart';
+import 'package:fanotifier/features/notes/presentation/note_reply_webview_controller_factory.dart';
+import 'package:fanotifier/features/notes/domain/note_image_preview_mode.dart';
+import 'package:fanotifier/features/notes/domain/note_submission_preview_repository.dart';
+import 'package:fanotifier/features/notes/presentation/note_body_with_previews.dart';
+import 'package:fanotifier/shared/utils/bbcode_context_menu.dart';
+import 'package:fanotifier/shared/navigation/fa_link_handler.dart';
+import 'package:fanotifier/shared/widgets/confirm_close_dialog.dart';
+import 'package:fanotifier/shared/widgets/cooldown_send_icon.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
+import 'package:provider/provider.dart';
 
 class NoteReplyScreen extends StatefulWidget {
   final String subject;
@@ -19,35 +24,38 @@ class NoteReplyScreen extends StatefulWidget {
   final String username;
   final String messageId;
   final String messageLink;
+  final NoteImagePreviewMode imagePreviewMode;
 
   const NoteReplyScreen({
-    Key? key,
+    super.key,
     required this.subject,
     required this.originalContent,
     this.originalContentHtml,
     required this.username,
     required this.messageId,
     required this.messageLink,
-  }) : super(key: key);
+    required this.imagePreviewMode,
+  });
 
   @override
-  _NoteReplyScreenState createState() => _NoteReplyScreenState();
+  State<NoteReplyScreen> createState() => _NoteReplyScreenState();
 }
 
 class _NoteReplyScreenState extends State<NoteReplyScreen> {
   final TextEditingController _replyController = TextEditingController();
   bool _isSending = false;
+  Timer? _cooldownTimer;
+  int _cooldownRemaining = 0;
+  int _cooldownTotal = 0;
   bool _useWebView = false;
   bool _isClassicTheme = false;
 
-  late final NoteReplyService _noteReplyService =
-      NoteReplyService();
-  late final NoteReplyWebViewCookieService _webViewCookieService =
-      NoteReplyWebViewCookieService();
-  final NoteReplyWebViewNavigationService _webViewNavigationService =
-      const NoteReplyWebViewNavigationService();
+  late final NoteReplyRepository _noteReplyRepository;
+  late final NoteReplyWebViewGateway _webViewGateway;
+  final NoteReplyWebViewControllerFactory _webViewControllerFactory =
+      const NoteReplyWebViewControllerFactory();
 
-  String recipient = 'Loading...';
+  late String recipient;
   bool _isMessageDetailsLoading = true;
   String errorMessage = '';
 
@@ -57,10 +65,24 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
   bool _replySentSuccessfully = false;
   bool _hasPopped = false;
   String _selectedOriginalText = '';
+  late final bool _hasImagePreviewLinks;
 
   @override
   void initState() {
     super.initState();
+    recipient = widget.username;
+    _hasImagePreviewLinks =
+        widget.imagePreviewMode != NoteImagePreviewMode.off &&
+            noteBodyContainsPreviewLinks(
+              widget.originalContentHtml != null &&
+                      widget.originalContentHtml!.isNotEmpty
+                  ? widget.originalContentHtml!
+                  : widget.originalContent,
+              isHtml: widget.originalContentHtml != null &&
+                  widget.originalContentHtml!.isNotEmpty,
+            );
+    _noteReplyRepository = context.read<NoteReplyRepositoryFactory>()();
+    _webViewGateway = context.read<NoteReplyWebViewGateway>();
     _fetchMessageDetails();
   }
 
@@ -71,14 +93,15 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
 
   @override
   void dispose() {
-    _noteReplyService.close();
+    _cooldownTimer?.cancel();
+    _noteReplyRepository.close();
     _replyController.dispose();
     super.dispose();
   }
 
   Future<void> _fetchMessageDetails() async {
     try {
-      final details = await _noteReplyService.fetchReplyContext(
+      final details = await _noteReplyRepository.fetchReplyContext(
         widget.messageLink,
       );
 
@@ -100,7 +123,7 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
   }
 
   Future<void> _initializeWebView() async {
-    final hasCookies = await _webViewCookieService.setAuthCookies();
+    final hasCookies = await _webViewGateway.setAuthCookies();
 
     if (!hasCookies) {
       if (mounted) {
@@ -112,29 +135,17 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
       return;
     }
 
-    final webViewUrl =
-        _webViewNavigationService.buildMessageUrl(widget.messageLink);
+    final webViewUrl = _webViewGateway.buildMessageUrl(widget.messageLink);
 
-    late final PlatformWebViewControllerCreationParams params;
-    if (WebViewPlatform.instance is WebKitWebViewPlatform) {
-      params = WebKitWebViewControllerCreationParams(
-        allowsInlineMediaPlayback: true,
-        mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
-      );
-    } else {
-      params = const PlatformWebViewControllerCreationParams();
-    }
+    final WebViewController controller = _webViewControllerFactory.create();
 
-    final WebViewController controller = WebViewController.fromPlatformCreationParams(params);
-
-    controller
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(
-        NavigationDelegate(
+    _webViewControllerFactory.configure(
+      controller,
+      navigationDelegate: NavigationDelegate(
           onPageStarted: (String url) {
             // Check if we've navigated to the messages list (success)
             debugPrint('DEBUG: WebView page started: $url');
-            if (_webViewNavigationService.isSentMessagesListUrl(url)) {
+            if (_webViewGateway.isSentMessagesListUrl(url)) {
               debugPrint('DEBUG: Success detected in onPageStarted');
               if (mounted && !_replySentSuccessfully) {
                 debugPrint('DEBUG: Setting _replySentSuccessfully = true in onPageStarted');
@@ -156,7 +167,7 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
             }
 
             // Double-check for success page
-            if (_webViewNavigationService.isSentMessagesListUrl(url)) {
+            if (_webViewGateway.isSentMessagesListUrl(url)) {
               debugPrint('DEBUG: Success detected in onPageFinished');
               if (mounted && !_replySentSuccessfully) {
                 debugPrint('DEBUG: Setting _replySentSuccessfully = true in onPageFinished');
@@ -169,10 +180,7 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
             }
           },
         ),
-      )
-      ..setUserAgent(
-        'Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
-      );
+    );
 
     await controller.loadRequest(Uri.parse(webViewUrl));
 
@@ -203,7 +211,7 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
     if (replyText.isEmpty) return;
 
     await controller.runJavaScript(
-      buildNoteReplyFormScript(
+      _webViewGateway.buildFormScript(
         replyText: replyText,
         originalContent: widget.originalContent,
         recipient: recipient,
@@ -213,6 +221,8 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
   }
 
   Future<void> _sendReplyModern() async {
+    if (_isSending || _cooldownRemaining > 0) return;
+
     final replyText = _replyController.text.trim();
     if (replyText.isEmpty) {
       if (mounted) {
@@ -233,7 +243,7 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
     });
 
     try {
-      final result = await _noteReplyService.sendModernReply(
+      final result = await _noteReplyRepository.sendModernReply(
         messageLink: widget.messageLink,
         recipient: recipient,
         subject: widget.subject,
@@ -246,22 +256,30 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
           Navigator.pop(context, true);
         }
       } else {
-        errorMessage = result.errorMessage ?? 'Failed to send reply.';
+        final message = result.errorMessage ?? 'Failed to send reply.';
+        final retryAfter = result.retryAfterSeconds;
+        final isWaitingToRetry = retryAfter != null && retryAfter > 0;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(errorMessage),
+              content: Text(message),
               backgroundColor: Colors.red,
+              duration: isWaitingToRetry
+                  ? const Duration(seconds: 6)
+                  : const Duration(seconds: 4),
             ),
           );
         }
+        if (retryAfter != null && retryAfter > 0) {
+          _startCooldown(retryAfter);
+        }
       }
     } catch (e) {
-      errorMessage = 'Error sending reply: $e';
+      final message = 'Error sending reply: $e';
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(errorMessage),
+            content: Text(message),
             backgroundColor: Colors.red,
             duration: const Duration(seconds: 3),
           ),
@@ -277,6 +295,8 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
   }
 
   Future<void> _sendReply() async {
+    if (_isSending || _cooldownRemaining > 0) return;
+
     final replyText = _replyController.text.trim();
     if (replyText.isEmpty) {
       if (mounted) {
@@ -302,6 +322,52 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
     }
   }
 
+  void _startCooldown(int seconds) {
+    if (!mounted) return;
+    _cooldownTimer?.cancel();
+    setState(() {
+      _cooldownTotal = seconds;
+      _cooldownRemaining = seconds;
+    });
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_cooldownRemaining <= 1) {
+        timer.cancel();
+        setState(() {
+          _cooldownRemaining = 0;
+          _cooldownTotal = 0;
+        });
+      } else {
+        setState(() {
+          _cooldownRemaining--;
+        });
+      }
+    });
+  }
+
+  Widget _buildSendIcon() {
+    if (_isSending) {
+      return const SizedBox(
+        width: 24,
+        height: 24,
+        child: CircularProgressIndicator(
+          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+          strokeWidth: 2.0,
+        ),
+      );
+    }
+    if (_cooldownRemaining > 0) {
+      return CooldownSendIcon(
+        remainingSeconds: _cooldownRemaining,
+        totalSeconds: _cooldownTotal,
+      );
+    }
+    return const Icon(Icons.send);
+  }
+
   @override
   Widget build(BuildContext context) {
     debugPrint('DEBUG: NoteReplyScreen build() - _replySentSuccessfully: $_replySentSuccessfully, _useWebView: $_useWebView, _hasPopped: $_hasPopped');
@@ -317,22 +383,6 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
           Navigator.pop(context, true);
         }
       });
-    }
-
-    if (_isMessageDetailsLoading) {
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text("Reply to Note"),
-          backgroundColor: Colors.black,
-        ),
-        backgroundColor: Colors.black,
-        body: const Center(
-          child: PulsatingLoadingIndicator(
-            size: 88.0,
-            assetPath: 'assets/icons/fathemed.png',
-          ),
-        ),
-      );
     }
 
     if (_useWebView && _webViewController != null) {
@@ -400,6 +450,10 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
       );
     }
 
+    final imagePreviewRepository = _hasImagePreviewLinks
+        ? context.read<NoteSubmissionPreviewRepository>()
+        : null;
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, dynamic result) {
@@ -414,17 +468,12 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
           title: const Text("Reply to Note"),
           actions: [
             IconButton(
-              icon: _isSending
-                  ? const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(
-                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                  strokeWidth: 2.0,
-                ),
-              )
-                  : const Icon(Icons.send),
-              onPressed: _isSending ? null : _sendReply,
+              icon: _buildSendIcon(),
+              onPressed: (_isSending ||
+                      _isMessageDetailsLoading ||
+                      _cooldownRemaining > 0)
+                  ? null
+                  : _sendReply,
             ),
           ],
         ),
@@ -432,15 +481,12 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
         resizeToAvoidBottomInset: true,
         body: SafeArea(
           top: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              return SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: IntrinsicHeight(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Column(
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           if (errorMessage.isNotEmpty)
@@ -499,7 +545,52 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
                               color: Colors.grey[900],
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: (widget.originalContentHtml != null &&
+                            child: _hasImagePreviewLinks
+                                ? Theme(
+                                    data: Theme.of(context).copyWith(
+                                      textSelectionTheme:
+                                          TextSelectionThemeData(
+                                        selectionColor:
+                                            const Color(0xFFE09321)
+                                                .withValues(alpha: 0.4),
+                                        selectionHandleColor:
+                                            const Color(0xFFE09321),
+                                      ),
+                                    ),
+                                    child: SelectionArea(
+                                      onSelectionChanged: (content) {
+                                        _selectedOriginalText =
+                                            content?.plainText.replaceAll(
+                                                  '\uFFFC',
+                                                  '',
+                                                ) ??
+                                                '';
+                                      },
+                                      contextMenuBuilder:
+                                          ReadOnlySelectionContextMenu.builder(
+                                        selectedTextProvider: () =>
+                                            _selectedOriginalText,
+                                        includeIosTranslate: true,
+                                      ),
+                                      child: NoteBodyWithPreviews(
+                                        content:
+                                            widget.originalContentHtml !=
+                                                        null &&
+                                                    widget.originalContentHtml!
+                                                        .isNotEmpty
+                                                ? widget.originalContentHtml!
+                                                : widget.originalContent,
+                                        isHtml:
+                                            widget.originalContentHtml !=
+                                                        null &&
+                                                    widget.originalContentHtml!
+                                                        .isNotEmpty,
+                                        mode: widget.imagePreviewMode,
+                                        repository: imagePreviewRepository!,
+                                      ),
+                                    ),
+                                  )
+                                : (widget.originalContentHtml != null &&
                                     widget.originalContentHtml!.isNotEmpty)
                                 ? Theme(
                                     data: Theme.of(context).copyWith(
@@ -551,15 +642,15 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
                                             textDecoration: TextDecoration.none,
                                           ),
                                         },
-                                        onLinkTap: (url, _, __) {
+                                        onLinkTap: (url, _, _) {
                                           if (url != null) handleFALink(context, url);
                                         },
                                         extensions: [faHtmlImageExtension()],
                                       ),
                                     ),
                                   )
-                                : SelectableText(
-                                    widget.originalContent,
+                                : SelectableLinkify(
+                                    text: widget.originalContent,
                                     onSelectionChanged:
                                         _updatePlainOriginalSelection,
                                     contextMenuBuilder:
@@ -568,35 +659,50 @@ class _NoteReplyScreenState extends State<NoteReplyScreen> {
                                           _selectedOriginalText,
                                       includeIosTranslate: true,
                                     ),
-                                    style: const TextStyle(fontSize: 16, color: Colors.white),
+                                    onOpen: (link) async {
+                                      await handleFALink(context, link.url);
+                                    },
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      color: Colors.white,
+                                    ),
+                                    linkStyle: const TextStyle(
+                                      fontSize: 16,
+                                      color: Color(0xFFE09321),
+                                      decoration: TextDecoration.none,
+                                      decorationColor: Color(0xFFE09321),
+                                    ),
+                                    selectionControls:
+                                        MaterialTextSelectionControls(),
                                   ),
                           ),
                           const SizedBox(height: 16),
-                          Expanded(
-                            child: TextField(
-                              controller: _replyController,
-                              style: const TextStyle(color: Colors.white),
-                              minLines: 6,
-                              maxLines: null,
-                              keyboardType: TextInputType.multiline,
-                              decoration: const InputDecoration(
-                                border: OutlineInputBorder(),
-                                labelText: 'Your Reply',
-                                labelStyle: TextStyle(color: Colors.white),
-                                alignLabelWithHint: true,
-                              ),
-                              contextMenuBuilder: BBCodeContextMenu.builder(_replyController),
-                            ),
-
-                          ),
-                          const SizedBox(height: 16),
                         ],
-                      ),
-                    ),
                   ),
                 ),
-              );
-            },
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                sliver: SliverToBoxAdapter(
+                  child: TextField(
+                    controller: _replyController,
+                    style: const TextStyle(color: Colors.white),
+                    minLines: 6,
+                    maxLines: null,
+                    textAlignVertical: TextAlignVertical.top,
+                    keyboardType: TextInputType.multiline,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      hintText: 'Your Reply',
+                      hintStyle: TextStyle(color: Colors.white),
+                      contentPadding: EdgeInsets.all(16),
+                    ),
+                    contextMenuBuilder:
+                        BBCodeContextMenu.builder(_replyController),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

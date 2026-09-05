@@ -1,21 +1,18 @@
 // lib/fasearchimage.dart
-import 'dart:async';
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter/rendering.dart';
-import 'package:FANotifier/core/preferences/sfw_mode_preference.dart';
-import 'package:FANotifier/features/search/data/search_image_parser.dart';
-import 'package:FANotifier/features/search/data/search_image_service.dart';
-import 'package:FANotifier/shared/fa/cloudflare_challenge_exception.dart';
-import 'package:FANotifier/features/submissions/data/submission_favorite_details_service.dart';
-import 'package:FANotifier/features/submissions/data/favorite_service.dart';
-import 'package:FANotifier/shared/fa/fa_thumbnail_processing.dart';
-import 'package:FANotifier/core/logging/app_logging.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/shared/widgets/heart_animation.dart';
-import 'package:FANotifier/shared/widgets/fa_thumbnail_display.dart';
-import 'package:FANotifier/features/auth/presentation/cloudflare_check_screen.dart';
-import 'package:FANotifier/features/submissions/presentation/openpost.dart';
+import 'package:provider/provider.dart';
+import 'package:fanotifier/features/search/domain/search_repository.dart';
+import 'package:fanotifier/features/search/presentation/search_image_controller.dart';
+import 'package:fanotifier/features/submissions/presentation/submission_favorite_state_controller.dart';
+import 'package:fanotifier/shared/fa/fa_system_message_parser.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/shared/widgets/heart_animation.dart';
+import 'package:fanotifier/shared/widgets/fa_thumbnail_display.dart';
+import 'package:fanotifier/shared/widgets/fa_unavailable_screen.dart';
+import 'package:fanotifier/features/auth/presentation/cloudflare_check_screen.dart';
+import 'package:fanotifier/features/submissions/presentation/openpost.dart';
 
 import '../../auth/domain/cloudflare_check_result.dart';
 
@@ -26,74 +23,46 @@ class FASearchImage extends StatefulWidget {
   const FASearchImage({
     required this.selectedFilters,
     required this.searchQuery,
-    Key? key,
-  }) : super(key: key);
+    super.key,
+  });
 
   @override
   FASearchImageState createState() => FASearchImageState();
 }
 
 class FASearchImageState extends State<FASearchImage> {
-  static const double _nextPageLeadScreens = 2.5;
+  late final SearchImageController _controller;
 
-  int currentPage = 1;
-  bool isLoading = false;
-  bool hasMore = true;
-  List<Map<String, dynamic>> images = [];
-  List<List<Map<String, dynamic>>> imageRows = [];
-  List<Map<String, dynamic>> normalImagesQueue = [];
-  final Set<String> imageUrls = <String>{};
-  final ScrollController _scrollController = ScrollController();
-  final FavoriteService _favoriteService = FavoriteService();
-  final SfwModePreference _sfwModePreference = SfwModePreference();
-  late final SearchImageService _searchImageService;
-  final SubmissionFavoriteDetailsService _favoriteDetailsService =
-      const SubmissionFavoriteDetailsService();
-
-  final Set<String> _favoritedImages = {};
-  final Map<String, String> _favUrls = {};
-  final Map<String, String> _unfavUrls = {};
-
-  bool _sfwEnabled = true;
-  late final Future<void> _sfwLoadFuture;
-
-  int _detailsEpoch = 0;
-  final Map<String, Future<void>> _detailsInFlight = {};
-  bool _isHandlingCloudflareChallenge = false;
-  double _nextPageTriggerOffset = double.infinity;
-  bool _pendingNextPageFetch = false;
-  bool _isNextPageFetchQueued = false;
+  bool get isLoading => _controller.isLoading;
+  bool get _isError => _controller.isError;
+  String? get _errorMessage => _controller.errorMessage;
+  List<List<Map<String, dynamic>>> get imageRows => _controller.imageRows;
+  ScrollController get _scrollController => _controller.scrollController;
 
   @override
   void initState() {
     super.initState();
-    _searchImageService = SearchImageService();
-    _sfwLoadFuture = _loadSfwEnabled();
-    _fetchImages(currentPage);
-    _scrollController.addListener(_scrollListener);
-  }
-
-  Future<void> _loadSfwEnabled() async {
-    _sfwEnabled = await _sfwModePreference.loadSfwEnabled();
+    _controller = SearchImageController(
+      selectedFilters: widget.selectedFilters,
+      searchQuery: widget.searchQuery,
+      isMounted: () => mounted,
+      notifyView: () {
+        if (mounted) setState(() {});
+      },
+      showCloudflareCheck: _showCloudflareDialog,
+      repository: context.read<SearchRepository>(),
+    );
+    _controller.start();
   }
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
   Future<void> scrollToTop({bool animate = true}) async {
-    if (!_scrollController.hasClients) return;
-    if (!animate) {
-      _scrollController.jumpTo(0);
-      return;
-    }
-    await _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
+    await _controller.scrollToTop(animate: animate);
   }
 
   @override
@@ -106,434 +75,71 @@ class FASearchImageState extends State<FASearchImage> {
   }
 
   Future<void> _refreshImages() async {
-    _detailsEpoch++;
-    _detailsInFlight.clear();
-
-    setState(() {
-      images.clear();
-      imageUrls.clear();
-      imageRows.clear();
-      normalImagesQueue.clear();
-      currentPage = 1;
-      hasMore = true;
-      _nextPageTriggerOffset = double.infinity;
-      _pendingNextPageFetch = false;
-      _isNextPageFetchQueued = false;
-      _favoritedImages.clear();
-      _favUrls.clear();
-      _unfavUrls.clear();
-    });
-    await _fetchImages(currentPage, isRefresh: true);
-  }
-
-  Future<String> _getAllCookies() async {
-    await _sfwLoadFuture;
-    return _searchImageService.buildCookieHeader(
+    await _controller.refresh(
       selectedFilters: widget.selectedFilters,
-      sfwEnabled: _sfwEnabled,
+      searchQuery: widget.searchQuery,
     );
-  }
-
-  Future<void> _appendImages(
-    List<Map<String, dynamic>> newImages, {
-    required double previousMaxScrollExtent,
-  }) async {
-    final filteredImages =
-        newImages.where((image) => !imageUrls.contains(image['url'])).toList();
-
-    kDebugPrint(
-      '[Search] Parsed ${newImages.length} thumbnails, '
-      'appending ${filteredImages.length} new ones.',
-    );
-
-    for (final image in filteredImages) {
-      imageUrls.add(image['url']);
-    }
-
-    final rowProcessing = await processFaImageRows(
-      newImages: filteredImages,
-      normalImagesQueue: normalImagesQueue,
-    );
-    final appendedRows = (rowProcessing['rows'] as List)
-        .map(
-          (row) => List<Map<String, dynamic>>.from(row as List),
-        )
-        .toList();
-    final nextQueue =
-        List<Map<String, dynamic>>.from(rowProcessing['queue'] as List);
-
-    if (!mounted) return;
-
-    setState(() {
-      hasMore = newImages.isNotEmpty && filteredImages.isNotEmpty;
-      images.addAll(filteredImages);
-      imageRows.addAll(appendedRows);
-      normalImagesQueue = nextQueue;
-      _pendingNextPageFetch = false;
-      _isNextPageFetchQueued = false;
-      isLoading = false;
-    });
-
-    _scheduleNextPageTrigger(previousMaxScrollExtent: previousMaxScrollExtent);
-  }
-
-  Future<void> _fetchImages(
-    int pageNumber, {
-    bool isRefresh = false,
-    int remainingCloudflareRecoveries = 2,
-  }) async {
-    if (isLoading || !hasMore) return;
-    kDebugPrint('[Search] Fetching page $pageNumber${isRefresh ? ' (refresh)' : ''}');
-    final previousMaxScrollExtent = isRefresh || !_scrollController.hasClients
-        ? 0.0
-        : _scrollController.position.maxScrollExtent;
-
-    final shouldRebuildImmediately = isRefresh || imageRows.isEmpty;
-    if (shouldRebuildImmediately) {
-      setState(() {
-        isLoading = true;
-      });
-    } else {
-      isLoading = true;
-    }
-    try {
-      if (isRefresh) {
-        images.clear();
-        imageUrls.clear();
-        imageRows.clear();
-        normalImagesQueue.clear();
-        currentPage = 1;
-        hasMore = true;
-        _nextPageTriggerOffset = double.infinity;
-        _pendingNextPageFetch = false;
-        _isNextPageFetchQueued = false;
-      }
-
-      final newImages = await _searchImageService.fetchImages(
-        pageNumber: pageNumber,
-        selectedFilters: widget.selectedFilters,
-        searchQuery: widget.searchQuery,
-        cookieHeader: await _getAllCookies(),
-      );
-      await _appendImages(
-        newImages,
-        previousMaxScrollExtent: previousMaxScrollExtent,
-      );
-    } on CloudflareChallengeException catch (e) {
-      kDebugPrint('Cloudflare challenge detected while fetching search images.');
-      if (mounted) {
-        setState(() {
-          _pendingNextPageFetch = false;
-          _isNextPageFetchQueued = false;
-          isLoading = false;
-        });
-      }
-
-      if (remainingCloudflareRecoveries <= 0) {
-        _pendingNextPageFetch = false;
-        _isNextPageFetchQueued = false;
-        _nextPageTriggerOffset = _scrollController.hasClients
-            ? _scrollController.position.pixels + 1
-            : double.infinity;
-        return;
-      }
-      final result = await _showCloudflareDialog(initialUrl: e.initialUrl);
-      if (result?.passed != true || !mounted) {
-        _pendingNextPageFetch = false;
-        _isNextPageFetchQueued = false;
-        _nextPageTriggerOffset = _scrollController.hasClients
-            ? _scrollController.position.pixels + 1
-            : double.infinity;
-        return;
-      }
-
-      final recoveredHtml = result?.pageHtml;
-      if (recoveredHtml != null && recoveredHtml.isNotEmpty) {
-        final recoveredImages = await parseSearchImageHtml(recoveredHtml);
-        await _appendImages(
-          recoveredImages,
-          previousMaxScrollExtent: previousMaxScrollExtent,
-        );
-        return;
-      }
-
-      await _fetchImages(
-        pageNumber,
-        isRefresh: isRefresh,
-        remainingCloudflareRecoveries: remainingCloudflareRecoveries - 1,
-      );
-      return;
-    } catch (e) {
-      kDebugPrint('Error fetching images: $e');
-      setState(() {
-        _pendingNextPageFetch = false;
-        _isNextPageFetchQueued = false;
-        isLoading = false;
-      });
-      _nextPageTriggerOffset = _scrollController.hasClients
-          ? _scrollController.position.pixels + 1
-          : double.infinity;
-    }
   }
 
   Future<CloudflareCheckResult?> _showCloudflareDialog({
     String? initialUrl,
   }) async {
-    if (!mounted || _isHandlingCloudflareChallenge) return null;
-    _isHandlingCloudflareChallenge = true;
-    try {
-      return await showDialog<CloudflareCheckResult>(
-        context: context,
-        barrierDismissible: false,
-        useSafeArea: false,
-        builder: (_) => CloudflareCheckScreen(
-          initialUrl: initialUrl ?? 'https://www.furaffinity.net/',
-          returnPageHtml: true,
-        ),
-      );
-    } finally {
-      _isHandlingCloudflareChallenge = false;
-    }
-  }
-
-  void _scrollListener() {
-    if (!_scrollController.hasClients ||
-        isLoading ||
-        _isNextPageFetchQueued ||
-        !hasMore ||
-        _isHandlingCloudflareChallenge) {
-      return;
-    }
-
-    if (!_hasReachedNextPageTrigger(_scrollController.position)) {
-      return;
-    }
-
-    _pendingNextPageFetch = true;
-    _tryStartPendingNextPageFetch();
+    return showDialog<CloudflareCheckResult>(
+      context: context,
+      barrierDismissible: false,
+      useSafeArea: false,
+      builder: (_) => CloudflareCheckScreen(
+        initialUrl: initialUrl ?? 'https://www.furaffinity.net/',
+        returnPageHtml: true,
+      ),
+    );
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
-    if (notification.metrics.axis != Axis.vertical) return false;
-
-    if (!mounted ||
-        isLoading ||
-        _isNextPageFetchQueued ||
-        !hasMore ||
-        _isHandlingCloudflareChallenge) {
-      return false;
-    }
-
-    if (_hasReachedNextPageTrigger(notification.metrics)) {
-      _pendingNextPageFetch = true;
-      _tryStartPendingNextPageFetch();
-    }
-
-    return false;
-  }
-
-  void _tryStartPendingNextPageFetch() {
-    if (!_pendingNextPageFetch ||
-        !_scrollController.hasClients ||
-        isLoading ||
-        _isNextPageFetchQueued ||
-        !hasMore ||
-        _isHandlingCloudflareChallenge) {
-      return;
-    }
-    if (!_hasReachedNextPageTrigger(_scrollController.position)) {
-      return;
-    }
-
-    _pendingNextPageFetch = false;
-    _isNextPageFetchQueued = true;
-    _nextPageTriggerOffset = double.infinity;
-    final nextPage = currentPage + 1;
-    currentPage = nextPage;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        _isNextPageFetchQueued = false;
-        return;
-      }
-      unawaited(_fetchImages(nextPage));
-    });
-  }
-
-  bool _hasReachedNextPageTrigger(ScrollMetrics metrics) {
-    final reachedPageThreshold = metrics.pixels >= _nextPageTriggerOffset;
-    final reachedLeadThreshold =
-        metrics.extentAfter <= metrics.viewportDimension * _nextPageLeadScreens;
-    return reachedPageThreshold || reachedLeadThreshold;
-  }
-
-  void _scheduleNextPageTrigger({required double previousMaxScrollExtent}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !hasMore) {
-        _pendingNextPageFetch = false;
-        _isNextPageFetchQueued = false;
-        _nextPageTriggerOffset = double.infinity;
-        return;
-      }
-
-      if (!_scrollController.hasClients) {
-        _scheduleNextPageTrigger(
-          previousMaxScrollExtent: previousMaxScrollExtent,
-        );
-        return;
-      }
-
-      final newMaxScrollExtent = _scrollController.position.maxScrollExtent;
-      final addedExtent = newMaxScrollExtent - previousMaxScrollExtent;
-      if (addedExtent <= 0) {
-        _pendingNextPageFetch = false;
-        _isNextPageFetchQueued = false;
-        _nextPageTriggerOffset = double.infinity;
-        return;
-      }
-
-      _nextPageTriggerOffset =
-          previousMaxScrollExtent + (addedExtent * 0.6);
-    });
-  }
-
-  Future<void> _ensurePostDetails({
-    required String uniqueNumber,
-    required String postUrl,
-  }) async {
-    if (uniqueNumber.isEmpty || postUrl.isEmpty) return;
-
-    final hasFav = _favUrls[uniqueNumber]?.isNotEmpty == true;
-    final hasUnfav = _unfavUrls[uniqueNumber]?.isNotEmpty == true;
-    if (hasFav || hasUnfav) return;
-
-    final existing = _detailsInFlight[uniqueNumber];
-    if (existing != null) {
-      await existing;
-      return;
-    }
-
-    final int epoch = _detailsEpoch;
-
-    final future = () async {
-      final details = await _fetchPostDetails(postUrl);
-      if (!mounted) return;
-      if (epoch != _detailsEpoch) return;
-      if (details == null) return;
-
-      final favUrl = details['favUrl'] ?? '';
-      final unfavUrl = details['unfavUrl'] ?? '';
-
-      setState(() {
-        _favUrls[uniqueNumber] = favUrl;
-        _unfavUrls[uniqueNumber] = unfavUrl;
-
-        if (unfavUrl.isNotEmpty && favUrl.isEmpty) {
-          _favoritedImages.add(uniqueNumber);
-        } else if (favUrl.isNotEmpty && unfavUrl.isEmpty) {
-          _favoritedImages.remove(uniqueNumber);
-        } else if (unfavUrl.isNotEmpty) {
-          _favoritedImages.add(uniqueNumber);
-        }
-      });
-    }();
-
-    _detailsInFlight[uniqueNumber] = future;
-
-    try {
-      await future;
-    } finally {
-      if (_detailsInFlight[uniqueNumber] == future) {
-        _detailsInFlight.remove(uniqueNumber);
-      }
-    }
-  }
-
-  Future<Map<String, String>?> _fetchPostDetails(String postUrl) async {
-    final links = await _favoriteDetailsService.fetchLinksForPostUrl(
-      postUrl: postUrl,
-      cookieHeaderProvider: _getAllCookies,
-    );
-    if (links == null) return null;
-
-    return {
-      'favUrl': links.favUrl,
-      'unfavUrl': links.unfavUrl,
-    };
-  }
-
-  Future<void> _toggleFavorite(String uniqueNumber, bool wantFavorite) async {
-    final idx = images.indexWhere((e) => e['uniqueNumber'] == uniqueNumber);
-    if (idx == -1) return;
-
-    final postUrl = (images[idx]['postUrl'] ?? '') as String;
-    if (postUrl.isEmpty) return;
-
-    await _ensurePostDetails(uniqueNumber: uniqueNumber, postUrl: postUrl);
-
-    final hasFav = _favUrls[uniqueNumber]?.isNotEmpty == true;
-    final hasUnfav = _unfavUrls[uniqueNumber]?.isNotEmpty == true;
-
-    if (!hasFav && !hasUnfav) {
-      debugPrint('DEBUG: No fav/unfav URLs found for $uniqueNumber');
-      return;
-    }
-
-    final isCurrentlyFav = _favoritedImages.contains(uniqueNumber);
-
-    if (wantFavorite && isCurrentlyFav) {
-      debugPrint('Already favored; skipping POST for $uniqueNumber');
-      return;
-    }
-    if (!wantFavorite && !isCurrentlyFav) {
-      debugPrint('Already unfavored; skipping POST for $uniqueNumber');
-      return;
-    }
-
-    final urlToUse =
-        wantFavorite ? _favUrls[uniqueNumber] : _unfavUrls[uniqueNumber];
-    if (urlToUse == null || urlToUse.isEmpty) {
-      debugPrint(
-          'DEBUG: No URL found for fav/unfav operation on $uniqueNumber.');
-      return;
-    }
-
-    setState(() {
-      if (wantFavorite) {
-        _favoritedImages.add(uniqueNumber);
-      } else {
-        _favoritedImages.remove(uniqueNumber);
-      }
-    });
-
-    final success = await _favoriteService.executePostWithRetry(urlToUse);
-    if (!success) {
-      setState(() {
-        if (wantFavorite) {
-          _favoritedImages.remove(uniqueNumber);
-        } else {
-          _favoritedImages.add(uniqueNumber);
-        }
-      });
-      debugPrint(
-          'DEBUG: Failed to ${wantFavorite ? 'fav' : 'unfav'} $uniqueNumber.');
-      return;
-    }
-
-    debugPrint(
-        'DEBUG: Successfully ${wantFavorite ? 'favored' : 'unfavored'} $uniqueNumber.');
-
-    _favUrls[uniqueNumber] = '';
-    _unfavUrls[uniqueNumber] = '';
-    await _ensurePostDetails(uniqueNumber: uniqueNumber, postUrl: postUrl);
+    return _controller.handleScrollNotification(notification);
   }
 
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
     final maxHeight = screenHeight * 0.4;
+    final errorMessage = _errorMessage;
+
+    if (!isLoading &&
+        errorMessage != null &&
+        isFaMaintenanceOrUnavailableText(errorMessage)) {
+      return FaUnavailableScreen(
+        message: errorMessage,
+        onRefresh: _refreshImages,
+      );
+    }
+
+    if (imageRows.isEmpty && !isLoading && _isError) {
+      return RefreshIndicator(
+        color: const Color(0xFFE09321),
+        backgroundColor: Colors.black,
+        onRefresh: _refreshImages,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          children: [
+            SizedBox(height: screenHeight * 0.25),
+            const Center(child: Text('Network error. Pull to retry.')),
+            if (errorMessage != null) const SizedBox(height: 8),
+            if (errorMessage != null)
+              Text(
+                errorMessage,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12),
+              ),
+          ],
+        ),
+      );
+    }
 
     return RefreshIndicator(
+      color: const Color(0xFFE09321),
+      backgroundColor: Colors.black,
       onRefresh: _refreshImages,
       child: NotificationListener<ScrollNotification>(
         onNotification: _handleScrollNotification,
@@ -605,9 +211,7 @@ class FASearchImageState extends State<FASearchImage> {
               item: image,
               width: width,
               height: height,
-              isFavorited: _favoritedImages.contains(image['uniqueNumber']),
-              onFinalFavState: (finalVal) =>
-                  _toggleFavorite(image['uniqueNumber'], finalVal),
+              sfwEnabled: _controller.sfwEnabled,
               onTap: () {
                 Navigator.push(
                   context,
@@ -653,9 +257,7 @@ class FASearchImageState extends State<FASearchImage> {
               item: left,
               width: wL,
               height: h,
-              isFavorited: _favoritedImages.contains(left['uniqueNumber']),
-              onFinalFavState: (finalVal) =>
-                  _toggleFavorite(left['uniqueNumber'], finalVal),
+              sfwEnabled: _controller.sfwEnabled,
               onTap: () {
                 Navigator.push(
                   context,
@@ -672,9 +274,7 @@ class FASearchImageState extends State<FASearchImage> {
               item: right,
               width: wR,
               height: h,
-              isFavorited: _favoritedImages.contains(right['uniqueNumber']),
-              onFinalFavState: (finalVal) =>
-                  _toggleFavorite(right['uniqueNumber'], finalVal),
+              sfwEnabled: _controller.sfwEnabled,
               onTap: () {
                 Navigator.push(
                   context,
@@ -697,44 +297,30 @@ class _FavSearchTile extends StatefulWidget {
   final Map<String, dynamic> item;
   final double width;
   final double height;
-  final bool isFavorited;
-  final ValueChanged<bool> onFinalFavState;
+  final bool sfwEnabled;
   final VoidCallback onTap;
 
   const _FavSearchTile({
-    Key? key,
     required this.item,
     required this.width,
     required this.height,
-    required this.isFavorited,
-    required this.onFinalFavState,
+    required this.sfwEnabled,
     required this.onTap,
-  }) : super(key: key);
+  });
 
   @override
   State<_FavSearchTile> createState() => _FavSearchTileState();
 }
 
 class _FavSearchTileState extends State<_FavSearchTile> {
-  late bool _localFav;
-
-  @override
-  void initState() {
-    super.initState();
-    _localFav = widget.isFavorited;
-  }
-
-  @override
-  void didUpdateWidget(covariant _FavSearchTile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isFavorited != widget.isFavorited) {
-      setState(() => _localFav = widget.isFavorited);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final imageUrl = widget.item['url'] as String;
+    final uniqueNumber = widget.item['uniqueNumber'] as String;
+    final fallbackIsFavorite = widget.item['isFav'] as bool? ?? false;
+    final isFavorite = context.select<SubmissionFavoriteStateController, bool>(
+      (controller) => controller.valueFor(uniqueNumber, fallbackIsFavorite),
+    );
     final String? rating = widget.item['rating'] as String?;
     final String? title = widget.item['title'] as String?;
     final String? author = widget.item['author'] as String?;
@@ -744,47 +330,50 @@ class _FavSearchTileState extends State<_FavSearchTile> {
     return GestureDetector(
       onTap: widget.onTap,
       onLongPress: () {
-        setState(() => _localFav = !_localFav);
+        context.read<SubmissionFavoriteStateController>().toggle(
+              submissionId: uniqueNumber,
+              fallbackIsFavorite: fallbackIsFavorite,
+              favUrl: widget.item['favUrl'] as String?,
+              unfavUrl: widget.item['unfavUrl'] as String?,
+              sfwEnabled: widget.sfwEnabled,
+            );
       },
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           HeartAnimationWidget(
-            isFavorite: _localFav,
+            isFavorite: isFavorite,
             containerWidth: widget.width,
             containerHeight: widget.height,
-            onDebounceComplete: (finalVal) {
-              widget.onFinalFavState(finalVal);
-            },
-            debounceDuration: const Duration(seconds: 3),
             child: FaThumbnailOutline(
               rating: rating,
               borderRadius: 8.0,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(8.0),
-                child: FaNetworkImage(
-                  imageUrl,
+                child: Container(
                   width: widget.width,
                   height: widget.height,
-                  fit: BoxFit.cover,
-                  loadingBuilder: (context, child, progress) {
-                    if (progress == null) return child;
-                    return Container(
-                      width: widget.width,
-                      height: widget.height,
-                      color: Colors.grey[300],
-                    );
-                  },
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      width: widget.width,
-                      height: widget.height,
-                      color: Colors.grey,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.error, color: Colors.red),
-                    );
-                  },
+                  color: const Color(0xFF2C2C2C),
+                  child: FaNetworkImage(
+                    imageUrl,
+                    width: widget.width,
+                    height: widget.height,
+                    fit: BoxFit.cover,
+                    loadingBuilder: (context, child, progress) {
+                      if (progress == null) return child;
+                      return const ColoredBox(color: Color(0xFF2C2C2C));
+                    },
+                    errorBuilder: (context, error, stackTrace) {
+                      return Container(
+                        width: widget.width,
+                        height: widget.height,
+                        color: Colors.grey,
+                        alignment: Alignment.center,
+                        child: const Icon(Icons.error, color: Colors.red),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

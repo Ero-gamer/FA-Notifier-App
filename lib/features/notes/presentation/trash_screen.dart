@@ -1,15 +1,17 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/features/notes/presentation/message_detail_screen.dart';
-import 'package:FANotifier/features/notes/domain/message_model.dart';
-import 'package:FANotifier/features/notes/data/notesscreen_api_service.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/features/notes/presentation/message_detail_screen.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/features/notes/domain/message_model.dart';
+import 'package:fanotifier/features/notes/domain/notes_trash_repository.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:provider/provider.dart';
 
 /// Regulate selection highlight opacity here. Values 0.0–1.0.
 /// Lower = more semi-transparent.
 const double _selectionOpacity = 0.07;
 
 class TrashScreen extends StatefulWidget {
-  const TrashScreen({Key? key}) : super(key: key);
+  const TrashScreen({super.key});
 
   @override
   TrashScreenState createState() => TrashScreenState();
@@ -18,7 +20,7 @@ class TrashScreen extends StatefulWidget {
 class TrashScreenState extends State<TrashScreen> {
   static const Color _accent = Color(0xFFE09321);
 
-  late final NotesApiService _notesApi;
+  late final NotesTrashRepository _notesTrashRepository;
   final ScrollController _scrollController = ScrollController();
 
   bool isLoading = true;
@@ -40,7 +42,7 @@ class TrashScreenState extends State<TrashScreen> {
   @override
   void initState() {
     super.initState();
-    _notesApi = NotesApiService();
+    _notesTrashRepository = context.read<NotesTrashRepositoryFactory>()();
     _scrollController.addListener(() {
       if (_scrollController.position.pixels >=
               _scrollController.position.maxScrollExtent - 100 &&
@@ -69,7 +71,8 @@ class TrashScreenState extends State<TrashScreen> {
     }
 
     try {
-      final newMessages = await _notesApi.fetchTrashPage(page: page);
+      final newMessages =
+          await _notesTrashRepository.fetchTrashPage(page: page);
 
       if (page == 1) {
         setState(() {
@@ -136,6 +139,7 @@ class TrashScreenState extends State<TrashScreen> {
     } else {
       Navigator.of(context)
           .push(MaterialPageRoute(
+            settings: const AnalyticsRouteSettings(AppScreens.noteDetails),
             builder: (_) => MessageDetailScreen(
               messageLink: msg.link,
               folder: 'sent',
@@ -166,7 +170,7 @@ class TrashScreenState extends State<TrashScreen> {
       setState(() => _selectAllProgressPage = page);
       List<Message> messages;
       try {
-        messages = await _notesApi.fetchTrashPage(page: page);
+        messages = await _notesTrashRepository.fetchTrashPage(page: page);
       } catch (e) {
         if (mounted) {
           setState(() => _isSelectAllInProgress = false);
@@ -180,7 +184,9 @@ class TrashScreenState extends State<TrashScreen> {
       if (messages.isEmpty) break;
       if (!mounted) return;
       setState(() {
-        for (final m in messages) _selectedIds.add(m.id);
+        for (final m in messages) {
+          _selectedIds.add(m.id);
+        }
       });
       page++;
       await Future.delayed(const Duration(seconds: _selectAllRateLimitSeconds));
@@ -224,7 +230,7 @@ class TrashScreenState extends State<TrashScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await _notesApi.restoreNotesFromTrash(ids: ids);
+      await _notesTrashRepository.restoreNotesFromTrash(ids: ids);
       if (!mounted) return;
       setState(() {
         _selectionMode = false;
@@ -271,7 +277,7 @@ class TrashScreenState extends State<TrashScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await _notesApi.deleteNotesPermanently(ids: ids);
+      await _notesTrashRepository.deleteNotesPermanently(ids: ids);
       if (!mounted) return;
       setState(() {
         _selectionMode = false;
@@ -461,7 +467,7 @@ class TrashMessageList extends StatelessWidget {
   final double selectionOpacity;
 
   const TrashMessageList({
-    Key? key,
+    super.key,
     required this.isLoading,
     required this.isLoadingMore,
     required this.errorMessage,
@@ -474,7 +480,7 @@ class TrashMessageList extends StatelessWidget {
     required this.onLongPressItem,
     required this.onTapItem,
     this.selectionOpacity = 0.18,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {

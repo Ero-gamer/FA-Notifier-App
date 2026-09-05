@@ -4,12 +4,15 @@ import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:html/parser.dart' as html_parser;
 
-import 'package:FANotifier/core/utils/utils.dart';
-import 'package:FANotifier/features/notes/domain/note_reply_models.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/core/utils/utils.dart';
+import 'package:fanotifier/features/notes/domain/note_reply_models.dart';
+import 'package:fanotifier/features/notes/domain/note_reply_repository.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/network/fa_request_coordinator.dart';
+import 'package:fanotifier/shared/fa/fa_system_message_parser.dart';
 
-class NoteReplyService {
+class NoteReplyService implements NoteReplyRepository {
   NoteReplyService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ??
@@ -26,12 +29,17 @@ class NoteReplyService {
   final Dio _dio = Dio();
   final CookieJar _cookieJar = CookieJar();
 
+  @override
   void close() {
     _dio.close();
   }
 
+  @override
   Future<NoteReplyContext> fetchReplyContext(String messageLink) async {
     await _loadCookies();
+    await FaRequestCoordinator.instance.waitForTurn(
+      label: 'GET https://www.furaffinity.net$messageLink',
+    );
     final response = await _dio.get(
       'https://www.furaffinity.net$messageLink',
       options: Options(
@@ -41,6 +49,11 @@ class NoteReplyService {
               'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
         },
       ),
+    );
+
+    FaRequestCoordinator.instance.recordHttpStatus(
+      statusCode: response.statusCode,
+      responseBody: response.statusCode == 403 ? response.data : null,
     );
 
     if (response.statusCode != 200) {
@@ -108,6 +121,7 @@ class NoteReplyService {
     );
   }
 
+  @override
   Future<NoteReplySendResult> sendModernReply({
     required String messageLink,
     required String recipient,
@@ -142,9 +156,13 @@ class NoteReplyService {
       }
 
       final getUrl = 'https://www.furaffinity.net/msg/pms/$pageNo/$msgId/#message';
+      await FaRequestCoordinator.instance.waitForTurn(
+        label: 'GET $getUrl',
+      );
       final getResp = await _dio.get(
         getUrl,
         options: Options(
+          responseType: ResponseType.plain,
           headers: {
             'Referer': getUrl,
             'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
@@ -153,6 +171,11 @@ class NoteReplyService {
           },
           followRedirects: false,
         ),
+      );
+
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: getResp.statusCode,
+        responseBody: getResp.statusCode == 403 ? getResp.data : null,
       );
 
       if (getResp.statusCode == 302) {
@@ -175,10 +198,14 @@ class NoteReplyService {
       final encodedFormData = Uri(queryParameters: formData).query;
       const sendMessageUrl = 'https://www.furaffinity.net/msg/send/';
 
+      await FaRequestCoordinator.instance.waitForTurn(
+        label: 'POST $sendMessageUrl',
+      );
       final postResp = await _dio.post(
         sendMessageUrl,
         data: encodedFormData,
         options: Options(
+          responseType: ResponseType.plain,
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Origin': 'https://www.furaffinity.net',
@@ -191,8 +218,28 @@ class NoteReplyService {
         ),
       );
 
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: postResp.statusCode,
+        responseBody: postResp.statusCode == 403 ? postResp.data : null,
+      );
+
       if (postResp.statusCode == 302) {
         return const NoteReplySendResult(success: true);
+      }
+
+      final faMessage = parseFaSystemMessage(postResp.data);
+      if (faMessage != null) {
+        if (faMessage.isMaintenanceOrUnavailable) {
+          FaRequestCoordinator.instance.recordMaintenanceOrUnavailable(
+            message: faMessage.message,
+            retryAfter: faMessage.retryAfter,
+          );
+        }
+        return NoteReplySendResult(
+          success: false,
+          errorMessage: faMessage.message,
+          retryAfterSeconds: faMessage.retryAfter?.inSeconds,
+        );
       }
 
       return NoteReplySendResult(
@@ -212,7 +259,7 @@ class NoteReplyService {
     _dio.options.headers['User-Agent'] = FAHttp.userAgent;
     _dio.options.followRedirects = false;
     _dio.options.validateStatus = (status) =>
-        status != null && status >= 200 && status < 400;
+        status != null && status >= 200 && status < 600;
   }
 
   Future<void> _loadCookies() async {

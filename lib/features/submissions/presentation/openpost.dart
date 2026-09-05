@@ -1,127 +1,74 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter/scheduler.dart';
-import 'package:FANotifier/features/notes/presentation/reply_screen.dart';
-import 'package:device_info_plus/device_info_plus.dart';
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:fanotifier/features/comments/presentation/reply_screen.dart';
+import 'package:fanotifier/features/comments/presentation/inline_comment_composer.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart';
 import 'package:intl/intl.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:saver_gallery/saver_gallery.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:like_button/like_button.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:FANotifier/app/app_theme.dart';
-import 'package:FANotifier/main.dart';
-import 'package:FANotifier/shared/fa/fa_username.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/features/submissions/data/post_comment_service.dart';
-import 'package:FANotifier/features/submissions/data/openpost_action_service.dart';
-import 'package:FANotifier/features/submissions/data/openpost_cookie_service.dart';
-import 'package:FANotifier/features/submissions/data/openpost_image_service.dart';
-import 'package:FANotifier/features/submissions/data/openpost_link_parser.dart';
-import 'package:FANotifier/features/submissions/data/openpost_html_parser.dart';
-import 'package:FANotifier/core/preferences/sfw_mode_preference.dart';
-import 'package:FANotifier/features/submissions/data/submission_favorite_links_parser.dart';
-import 'package:FANotifier/features/submissions/presentation/SubmissionDescriptionWebview.dart';
-import 'package:FANotifier/features/profile/presentation/image_inspect_screen.dart';
-import 'package:FANotifier/features/submissions/data/openpost_api_service.dart';
-import 'package:FANotifier/features/submissions/domain/openpost_models.dart';
-import 'package:FANotifier/features/submissions/domain/openpost_delete_models.dart';
-import 'package:FANotifier/features/submissions/presentation/edit_submission_screen.dart';
-import 'package:FANotifier/features/comments/presentation/editcommentscreen.dart';
-import 'package:FANotifier/features/search/presentation/keyword_search_screen.dart';
-import 'package:FANotifier/features/notes/presentation/new_message.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_screen.dart';
-import 'package:FANotifier/features/journals/presentation/openjournal.dart';
-import 'package:FANotifier/features/submissions/presentation/openpost_comments.dart';
-import 'package:FANotifier/features/profile/domain/profile_section.dart';
-import 'package:FANotifier/features/settings/data/translator_settings_provider.dart';
-import 'package:FANotifier/shared/utils/fa_link_matcher.dart';
-import 'package:FANotifier/shared/navigation/detachable_webview_route_registry.dart';
-import 'package:FANotifier/shared/translation/ios_scroll_recovery.dart';
-import 'package:FANotifier/shared/translation/native_translate_launcher.dart';
-import 'package:FANotifier/shared/translation/translation_service.dart';
+import 'package:fanotifier/shared/theme/app_theme.dart';
+import 'package:fanotifier/app/navigation/app_navigation.dart';
+import 'package:fanotifier/shared/fa/fa_username.dart';
+import 'package:fanotifier/shared/utils/comment_composer_lines.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/features/submissions/presentation/submission_description_webview.dart';
+import 'package:fanotifier/features/profile/presentation/image_inspect_screen.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_models.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_details_load_result.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_media_export_result.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_action_result.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_repository.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_delete_models.dart';
+import 'package:fanotifier/features/submissions/domain/openpost_submission_attachment.dart';
+import 'package:fanotifier/features/submissions/presentation/openpost_controller.dart';
+import 'package:fanotifier/features/submissions/presentation/submission_favorite_state_controller.dart';
+import 'package:fanotifier/features/submissions/presentation/edit_submission_screen.dart';
+import 'package:fanotifier/features/submissions/presentation/manage_submissions.dart';
+import 'package:fanotifier/features/comments/presentation/editcommentscreen.dart';
+import 'package:fanotifier/features/comments/presentation/threaded_comments.dart';
+import 'package:fanotifier/features/comments/presentation/comment_settings_provider.dart';
+import 'package:fanotifier/features/search/presentation/keyword_search_screen.dart';
+import 'package:fanotifier/features/notes/presentation/new_message.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_screen.dart';
+import 'package:fanotifier/features/journals/presentation/openjournal.dart';
+import 'package:fanotifier/features/submissions/presentation/openpost_comments.dart';
+import 'package:fanotifier/features/submissions/presentation/openpost_submission_content.dart';
+import 'package:fanotifier/features/profile/domain/profile_section.dart';
+import 'package:fanotifier/core/preferences/translator_settings_provider.dart';
+import 'package:fanotifier/shared/utils/fa_link_matcher.dart';
+import 'package:fanotifier/shared/navigation/fa_link_handler.dart';
+import 'package:fanotifier/shared/navigation/detachable_webview_route_registry.dart';
+import 'package:fanotifier/shared/translation/ios_scroll_recovery.dart';
+import 'package:fanotifier/shared/translation/native_translate_launcher.dart';
+import 'package:fanotifier/shared/translation/translation_service.dart';
+import 'package:fanotifier/shared/translation/translation_source_text_builder.dart';
+import 'package:fanotifier/shared/platform/fa_share_service.dart';
+import 'package:fanotifier/shared/navigation/transparent_slide_page_route.dart';
 import 'package:provider/provider.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
 
-class _TransparentOpenPostPageRoute<T> extends PageRoute<T> {
-  _TransparentOpenPostPageRoute({
-    required this.builder,
-    super.settings,
-    super.requestFocus,
-    this.maintainState = true,
-    this.routeTransitionDuration = const Duration(milliseconds: 280),
-    this.routeReverseTransitionDuration = const Duration(milliseconds: 280),
-  });
+import '../../../shared/utils/bbcode_context_menu.dart';
 
-  final WidgetBuilder builder;
-  @override
-  final bool maintainState;
-  final Duration routeTransitionDuration;
-  final Duration routeReverseTransitionDuration;
-
-  @override
-  bool get opaque => false;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  String? get barrierLabel => null;
-
-  @override
-  Duration get transitionDuration => routeTransitionDuration;
-
-  @override
-  Duration get reverseTransitionDuration => routeReverseTransitionDuration;
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    return builder(context);
-  }
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    return SlideTransition(
-      position: animation.drive(
-        Tween<Offset>(
-          begin: const Offset(1.0, 0.0),
-          end: Offset.zero,
-        ).chain(
-          CurveTween(curve: Curves.easeOutCubic),
-        ),
-      ),
-      child: child,
-    );
-  }
-}
+enum _WatchOutcome { missingAuth, success, failed, error }
 
 class OpenPost extends StatefulWidget {
   final String imageUrl;
   final String uniqueNumber;
   final bool skipInitialWatchCheck;
+  final OpenPostRepository? repository;
 
   const OpenPost({
     required this.imageUrl,
     required this.uniqueNumber,
     this.skipInitialWatchCheck = false,
-    Key? key,
-  }) : super(key: key);
+    this.repository,
+    super.key,
+  });
 
   static Route<T> route<T>({
     required String imageUrl,
@@ -129,79 +76,45 @@ class OpenPost extends StatefulWidget {
     bool skipInitialWatchCheck = false,
     RouteSettings? settings,
   }) {
-    final builder = (BuildContext context) => OpenPost(
+    Widget builder(BuildContext context) => OpenPost(
           imageUrl: imageUrl,
           uniqueNumber: uniqueNumber,
           skipInitialWatchCheck: skipInitialWatchCheck,
         );
 
     if (Platform.isAndroid || Platform.isIOS) {
-      return _TransparentOpenPostPageRoute<T>(
-        settings: settings,
+      return TransparentSlidePageRoute<T>(
+        settings: settings ??
+            const AnalyticsRouteSettings(AppScreens.submissionDetails),
         builder: builder,
       );
     }
 
-    return MaterialPageRoute<T>(settings: settings, builder: builder);
+    return MaterialPageRoute<T>(
+      settings: settings ??
+          const AnalyticsRouteSettings(AppScreens.submissionDetails),
+      builder: builder,
+    );
   }
 
   @override
-  _OpenPostState createState() => _OpenPostState();
+  State<OpenPost> createState() => _OpenPostState();
 }
 
 class _OpenPostState extends State<OpenPost>
     with RouteAware, WidgetsBindingObserver, TickerProviderStateMixin
     implements DetachableWebViewRouteOwner {
   bool _showFullPublicationDate = false;
-  String? profileImageUrl;
-  String? username;
-  String? linkUsername;
-  String? submissionTitle;
-  String? fullViewImageUrl;
-  String? submissionDescription;
-  DateTime? publicationTime;
-  String? rating; // "general" | "mature" | "adult" | null
-  int favoritesCount = 0;
-  int viewCount = 0;
-  int commentsCount = 0;
-  List<Map<String, dynamic>> comments = [];
-  late final OpenPostActionService _openPostActionService;
-  final OpenPostCookieService _openPostCookieService =
-      const OpenPostCookieService();
-  final SfwModePreference _sfwModePreference = SfwModePreference();
-  late final PostCommentService _postCommentService;
-  final OpenPostImageService _openPostImageService =
-      const OpenPostImageService();
+  late final OpenPostController _controller;
   final TranslationService _translationService = TranslationService.instance;
+  final TranslationSourceTextBuilder _translationSourceTextBuilder =
+      TranslationSourceTextBuilder(TranslationService.instance);
   final TextEditingController _commentController = TextEditingController();
   final FocusNode _commentFocusNode = FocusNode();
   bool _commentComposerFocusRequestedByUser = false;
   bool _blockRestoredCommentComposerFocus = true;
-  Timer? _debounceTimer;
-  bool _pendingFavoriteState = false;
-  String? userTimezoneIanaName;
-  String? currentUsername;
-  bool isDstCorrectionApplied = false;
-  String? favLink;
-  String? unfavLink;
-  bool isFavorited = false;
-  String? watchLink;
-  String? unwatchLink;
-  String? blockLink;
-  bool isWatching = false;
-  bool _watchLinksLoading = false;
-  String? unblockLink;
-  bool isBlocked = false;
-  String? category;
-  String? type;
-  String? species;
-  String? gender;
-  String? size;
-  String? fileSize;
-  List<String> keywords = [];
-  List<FaPostTag> keywordTags = [];
-  List<FaPostTag> metaKeywordTags = [];
-  String? tagBlocklistNonce;
+  late final SubmissionFavoriteStateController _favoriteStateController;
+  bool _observedFavoriteState = false;
   bool _showTagsSection = false;
   final Set<String> _tagToggleInFlight = <String>{};
   final ValueNotifier<bool> _showScrollToTopNotifier =
@@ -213,29 +126,25 @@ class _OpenPostState extends State<OpenPost>
       ValueNotifier<bool>(false);
   final ValueNotifier<bool> _commentDraftHasText = ValueNotifier<bool>(false);
   final ValueNotifier<int> _commentDraftCollapsedLines = ValueNotifier<int>(1);
-  String? _blockKey;
-  String? _unblockKey;
-  bool _isClassicUserPage = false;
   bool _isPostWebViewDetached = false;
   bool _suppressNextRouteDetach = false;
   bool _enableScrollWebViewPause = false;
   int _frameTimingCount = 0;
   int _frameTimingTotalMicros = 0;
-  double? imageWidth;
-  double? imageHeight;
-  bool isLoading = true;
-  bool _detailsLoaded = false;
   bool _webViewLoaded = false;
-  bool _sfwEnabled = true;
-  bool _nsfwAllowed = false;
+  Color? _submissionSnackBarColor;
+  int _submissionSnackBarGeneration = 0;
   final GlobalKey<SubmissionDescriptionWebViewState> _submissionWebViewKey =
       GlobalKey<SubmissionDescriptionWebViewState>();
   final ScrollController _scrollController = ScrollController();
   final GlobalKey<SelectionAreaState> _titleSelectionKey = GlobalKey();
+  final GlobalKey<SelectionAreaState> _submissionContentSelectionKey =
+      GlobalKey();
   final Map<Object, GlobalKey<SelectionAreaState>> _commentSelectionKeys =
       <Object, GlobalKey<SelectionAreaState>>{};
   final Map<Object, String> _commentSelectedTexts = <Object, String>{};
   String _titleSelectedText = '';
+  String _submissionContentSelectedText = '';
   int? _selectionClearPointerId;
   Offset? _selectionClearPointerDownPosition;
   DateTime? _selectionClearPointerDownTime;
@@ -259,11 +168,68 @@ class _OpenPostState extends State<OpenPost>
   double get _backSwipeOffset => _backSwipeOffsetNotifier.value;
   set _backSwipeOffset(double value) => _backSwipeOffsetNotifier.value = value;
 
+  String? get profileImageUrl => _controller.profileImageUrl;
+  String? get username => _controller.username;
+  String? get linkUsername => _controller.linkUsername;
+  String? get submissionTitle => _controller.submissionTitle;
+  String? get fullViewImageUrl => _controller.fullViewImageUrl;
+  String? get submissionDescription => _controller.submissionDescription;
+  OpenPostSubmissionAttachment? get submissionAttachment =>
+      _controller.submissionAttachment;
+  DateTime? get publicationTime => _controller.publicationTime;
+  String? get rating => _controller.rating;
+  int get favoritesCount {
+    final parsedState = _controller.isFavorited;
+    final effectiveState = isFavorited;
+    final delta = effectiveState == parsedState
+        ? 0
+        : effectiveState
+            ? 1
+            : -1;
+    return max(0, _controller.favoritesCount + delta);
+  }
+  int get viewCount => _controller.viewCount;
+  int get commentsCount => _controller.commentsCount;
+  List<Map<String, dynamic>> get comments => _controller.comments;
+  String? get currentUsername => _controller.currentUsername;
+  bool get isFavorited => _favoriteStateController.valueFor(
+        widget.uniqueNumber,
+        _controller.isFavorited,
+      );
+  String? get watchLink => _controller.watchLink;
+  String? get unwatchLink => _controller.unwatchLink;
+  String? get blockLink => _controller.blockLink;
+  String? get unblockLink => _controller.unblockLink;
+  bool get isWatching => _controller.isWatching;
+  bool get _watchLinksLoading => _controller.watchLinksLoading;
+  bool get _watchRequestInFlight => _controller.watchRequestInFlight;
+  bool get isBlocked => _controller.isBlocked;
+  String? get category => _controller.category;
+  String? get type => _controller.type;
+  String? get species => _controller.species;
+  String? get gender => _controller.gender;
+  String? get size => _controller.size;
+  String? get fileSize => _controller.fileSize;
+  List<OpenPostFolderLink> get folders => _controller.folders;
+  List<FaPostTag> get keywordTags => _controller.keywordTags;
+  List<FaPostTag> get metaKeywordTags => _controller.metaKeywordTags;
+  String? get tagBlocklistNonce => _controller.tagBlocklistNonce;
+  bool get _isClassicUserPage => _controller.isClassicUserPage;
+  double? get imageWidth => _controller.imageWidth;
+  double? get imageHeight => _controller.imageHeight;
+  bool get _detailsLoaded => _controller.detailsLoaded;
+
   @override
   void initState() {
     super.initState();
-    _openPostActionService = const OpenPostActionService();
-    _postCommentService = PostCommentService();
+    _controller = OpenPostController(
+      submissionId: widget.uniqueNumber,
+      repository: widget.repository ?? context.read<OpenPostRepository>(),
+    );
+    _favoriteStateController =
+        context.read<SubmissionFavoriteStateController>();
+    _observedFavoriteState = isFavorited;
+    _favoriteStateController.addListener(_handleFavoriteStateChanged);
     DetachableWebViewRouteRegistry.register(this);
     WidgetsBinding.instance.addObserver(this);
     if (_webViewScrollOptimizationEnabled) {
@@ -301,8 +267,35 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
+  void _showSubmissionMessage(String message, Color backgroundColor) {
+    if (!mounted) return;
+    final generation = ++_submissionSnackBarGeneration;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (_submissionSnackBarColor != backgroundColor) {
+      setState(() {
+        _submissionSnackBarColor = backgroundColor;
+      });
+    }
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: backgroundColor,
+      ),
+    );
+    unawaited(
+      controller.closed.then((_) {
+        if (!mounted || generation != _submissionSnackBarGeneration) return;
+        setState(() {
+          _submissionSnackBarColor = null;
+        });
+      }),
+    );
+  }
+
   @override
   void dispose() {
+    _favoriteStateController.removeListener(_handleFavoriteStateChanged);
     DetachableWebViewRouteRegistry.unregister(this);
     routeObserver.unsubscribe(this);
     if (_webViewScrollOptimizationEnabled) {
@@ -324,6 +317,13 @@ class _OpenPostState extends State<OpenPost>
     _commentDraftHasText.dispose();
     _commentDraftCollapsedLines.dispose();
     super.dispose();
+  }
+
+  void _handleFavoriteStateChanged() {
+    final nextState = isFavorited;
+    if (!mounted || nextState == _observedFavoriteState) return;
+    _observedFavoriteState = nextState;
+    setState(() {});
   }
 
   void _handleIosScrollRecovery() {
@@ -374,6 +374,14 @@ class _OpenPostState extends State<OpenPost>
     }
     if (mounted) {
       setState(() {});
+    }
+  }
+
+  Future<void> _prepareForInternalWebViewNavigation() async {
+    _setRouteWebViewDetached(true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (Platform.isAndroid) {
+      await Future<void>.delayed(const Duration(milliseconds: 16));
     }
   }
 
@@ -456,6 +464,10 @@ class _OpenPostState extends State<OpenPost>
     _titleSelectedText = content?.plainText ?? '';
   }
 
+  void _updateSubmissionContentSelectedText(SelectedContent? content) {
+    _submissionContentSelectedText = content?.plainText ?? '';
+  }
+
   void _updateCommentSelectedText(
     Object selectionId,
     SelectedContent? content,
@@ -468,50 +480,29 @@ class _OpenPostState extends State<OpenPost>
     _commentSelectedTexts[selectionId] = text;
   }
 
-  String _postTranslationSourceText() {
-    final description = submissionDescription == null
-        ? ''
-        : _translationService.plainTextFromHtml(submissionDescription!);
-    return '${submissionTitle ?? ''}\n$description'.trim();
-  }
-
-  bool _shouldOfferPostTranslation(
-    TranslatorSettingsProvider settings, {
-    VoidCallback? onLanguageDetectionUpdated,
-  }) {
-    return _translationService.shouldOfferTranslation(
-      _postTranslationSourceText(),
-      settings,
-      onLanguageDetectionUpdated: onLanguageDetectionUpdated,
-    );
-  }
-
   bool _shouldOfferCommentTranslation(
     Map<String, dynamic> comment,
     TranslatorSettingsProvider settings, {
     VoidCallback? onLanguageDetectionUpdated,
   }) {
-    if (comment['deleted'] == true) return false;
+    if (!_translationSourceTextBuilder.isCommentAvailable(comment)) {
+      return false;
+    }
     return _translationService.shouldOfferTranslation(
-      _commentTranslationSourceText(comment),
+      _translationSourceTextBuilder.comment(comment),
       settings,
       onLanguageDetectionUpdated: onLanguageDetectionUpdated,
     );
-  }
-
-  String _commentTranslationSourceText(Map<String, dynamic> comment) {
-    final commentHtml = comment['commentHtml'] as String?;
-    if (commentHtml != null && commentHtml.trim().isNotEmpty) {
-      return _translationService.plainTextFromHtml(commentHtml);
-    }
-    return comment['text']?.toString() ?? '';
   }
 
   Future<void> _openPostTranslation(
     TranslatorSettingsProvider settings,
   ) async {
     await NativeTranslateLauncher.open(
-      _postTranslationSourceText(),
+      _translationSourceTextBuilder.content(
+        title: submissionTitle,
+        descriptionHtml: submissionDescription,
+      ),
       targetLanguageCode: settings.targetLanguageCode,
     );
   }
@@ -521,7 +512,7 @@ class _OpenPostState extends State<OpenPost>
     TranslatorSettingsProvider settings,
   ) async {
     await NativeTranslateLauncher.open(
-      _commentTranslationSourceText(comment),
+      _translationSourceTextBuilder.comment(comment),
       targetLanguageCode: settings.targetLanguageCode,
     );
   }
@@ -540,6 +531,7 @@ class _OpenPostState extends State<OpenPost>
 
   void _clearAllTextSelections() {
     _clearSelectionArea(_titleSelectionKey);
+    _clearSelectionArea(_submissionContentSelectionKey);
     for (final key in _commentSelectionKeys.values) {
       _clearSelectionArea(key);
     }
@@ -605,84 +597,14 @@ class _OpenPostState extends State<OpenPost>
 
       final keyboardJustClosed = previousInset > 0 && inset <= 0.5;
       if (keyboardJustClosed && _commentFocusNode.hasFocus) {
-        _commentFocusNode.unfocus();
+        _dismissCommentComposerFocus();
       }
     }
   }
 
   Future<void> _loadSfwEnabled() async {
-    final sfwEnabled = await _sfwModePreference.loadSfwEnabled();
-    setState(() {
-      _sfwEnabled = sfwEnabled;
-    });
-  }
-
-  Future<Response> _getWithSfwCookie(
-    String url, {
-    Map<String, String>? additionalHeaders,
-    bool skipSfw = false,
-  }) async {
-    final response = await _openPostCookieService.getWithSfwCookie(
-      url: url,
-      sfwEnabled: _sfwEnabled,
-      nsfwAllowed: _nsfwAllowed,
-      additionalHeaders: additionalHeaders,
-      skipSfw: skipSfw,
-    );
-
-    debugPrint('Response status: ${response.statusCode}');
-
-    final ct = (response.headers['content-type'] ?? '').toLowerCase();
-    if (response.statusCode == 200 &&
-        (ct.contains('text/html') || ct.contains('application/xhtml'))) {
-      final decodedBody = decodeOpenPostResponseBody(response.bodyBytes);
-
-      if (hasSubmissionNotFoundError(decodedBody)) {
-        debugPrint('DETECTED: Submission not found error');
-        throw Exception("Submission not found in database");
-      }
-
-      if (!skipSfw) {
-        if (hasMatureContentWarning(decodedBody) && !_nsfwAllowed) {
-          debugPrint('DETECTED: Mature/Adult content warning - showing dialog');
-
-          final userAgreed = await _showNSFWConfirmationDialog();
-          debugPrint('User response: $userAgreed');
-
-          if (userAgreed) {
-            setState(() => _nsfwAllowed = true);
-            debugPrint('Retrying request with NSFW allowed');
-            final retryResponse = await _getWithSfwCookie(
-              url,
-              additionalHeaders: additionalHeaders,
-              skipSfw: true,
-            );
-            debugPrint('Retry response status: ${retryResponse.statusCode}');
-            return retryResponse;
-          } else {
-            debugPrint('User declined NSFW content');
-            throw Exception("User declined to view NSFW content.");
-          }
-        }
-
-        if (hasOldMatureImageError(decodedBody) && !_nsfwAllowed) {
-          debugPrint('DETECTED: Old style mature error - showing dialog');
-          final userAgreed = await _showNSFWConfirmationDialog();
-          if (userAgreed) {
-            setState(() => _nsfwAllowed = true);
-            return await _getWithSfwCookie(
-              url,
-              additionalHeaders: additionalHeaders,
-              skipSfw: true,
-            );
-          } else {
-            throw Exception("User declined to view NSFW content.");
-          }
-        }
-      }
-    }
-
-    return response;
+    await _controller.loadSfwEnabled();
+    setState(() {});
   }
 
   Future<bool> _showNSFWConfirmationDialog() async {
@@ -718,32 +640,13 @@ class _OpenPostState extends State<OpenPost>
   }
 
   Future<void> _fetchUserPageLinks() async {
-    if (username == null) return;
-
-    final userPageUrl = 'https://www.furaffinity.net/user/$username/';
-    final response = await _getWithSfwCookie(userPageUrl);
-
-    if (response.statusCode == 200) {
-      final decodedBody = decodeOpenPostResponseBody(response.bodyBytes);
-      final document = await parseOpenPostHtmlDocument(decodedBody);
-
-      final actions = parseOpenPostUserPageActions(document);
-
-      setState(() {
-        watchLink = actions.watchLink;
-        unwatchLink = actions.unwatchLink;
-        blockLink = actions.blockLink;
-        unblockLink = actions.unblockLink;
-        _blockKey = actions.blockKey;
-        _unblockKey = actions.unblockKey;
-        _isClassicUserPage = actions.isClassic;
-
-        isWatching = actions.isWatching;
-        isBlocked = actions.isBlocked;
-      });
-    } else {
-      debugPrint('Failed to fetch user page links: ${response.statusCode}');
-    }
+    final updated = await _controller.loadUserActions(
+      confirmNsfw: _showNSFWConfirmationDialog,
+      onNsfwAllowed: () {
+        if (mounted) setState(() {});
+      },
+    );
+    if (updated && mounted) setState(() {});
   }
 
   Widget _buildTagsPanel() {
@@ -775,8 +678,7 @@ class _OpenPostState extends State<OpenPost>
     }
 
     return Padding(
-      padding:
-          EdgeInsets.fromLTRB(12, 10, 12, metaKeywordTags.isNotEmpty ? 4 : 0),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -941,6 +843,7 @@ class _OpenPostState extends State<OpenPost>
         ),
       );
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -954,55 +857,19 @@ class _OpenPostState extends State<OpenPost>
   }
 
   void _applyLocalTagBlockState(String tagName, {required bool isBlocked}) {
-    bool updated = false;
-
-    FaPostTag copyWith(FaPostTag t) => FaPostTag(
-          name: t.name,
-          isBlocked: isBlocked,
-          isMeta: t.isMeta,
-          isSearchable: t.isSearchable,
-        );
-
-    final updatedKeywords = keywordTags.map((t) {
-      if (t.name != tagName) return t;
-      updated = true;
-      return copyWith(t);
-    }).toList(growable: false);
-
-    final updatedMeta = metaKeywordTags.map((t) {
-      if (t.name != tagName) return t;
-      updated = true;
-      return copyWith(t);
-    }).toList(growable: false);
-
-    if (!updated) return;
-    setState(() {
-      keywordTags = updatedKeywords;
-      metaKeywordTags = updatedMeta;
-    });
+    final updated = _controller.applyLocalTagBlockState(
+      tagName,
+      isBlocked: isBlocked,
+    );
+    if (updated) setState(() {});
   }
 
   Future<void> _sendTagBlocklistRequest(String tagName,
-      {required bool shouldBlock}) async {
-    if (tagBlocklistNonce == null || tagBlocklistNonce!.isEmpty) {
-      throw Exception('Missing tag blocklist nonce.');
-    }
-
-    final statusCode = await _openPostActionService.sendTagBlocklistRequest(
-      tagName: tagName,
+      {required bool shouldBlock}) {
+    return _controller.updateTagBlocklist(
+      tagName,
       shouldBlock: shouldBlock,
-      nonce: tagBlocklistNonce!,
-      submissionId: widget.uniqueNumber,
-      sfwEnabled: _sfwEnabled,
     );
-
-    if (statusCode == null) {
-      throw Exception('Not logged in.');
-    }
-
-    if (statusCode != 200) {
-      throw Exception('Tag blocklist request failed: $statusCode');
-    }
   }
 
   void _navigateToSearch(String keyword) {
@@ -1011,6 +878,7 @@ class _OpenPostState extends State<OpenPost>
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: const AnalyticsRouteSettings(AppScreens.keywordSearch),
         builder: (context) =>
             KeywordSearchScreen(initialKeyword: formattedKeyword),
       ),
@@ -1020,10 +888,10 @@ class _OpenPostState extends State<OpenPost>
   Future<void> _handleBlockUnblock() async {
     // When we skipped initial fetch, load links on first use (same as Watch)
     if (blockLink == null && unblockLink == null && username != null) {
-      setState(() => _watchLinksLoading = true);
+      setState(() => _controller.setWatchLinksLoading(true));
       await _fetchUserPageLinks();
       if (!mounted) return;
-      setState(() => _watchLinksLoading = false);
+      setState(() => _controller.setWatchLinksLoading(false));
     }
     if (isBlocked) {
       if (unblockLink == null) {
@@ -1035,9 +903,7 @@ class _OpenPostState extends State<OpenPost>
         );
         return;
       }
-      final unblockUri = Uri.parse(unblockLink!);
-
-      final key = unblockUri.queryParameters['key'] ?? _unblockKey;
+      final key = _controller.blockActionKey(shouldBlock: false);
       if (key == null || key.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1059,9 +925,7 @@ class _OpenPostState extends State<OpenPost>
         );
         return;
       }
-      final blockUri = Uri.parse(blockLink!);
-
-      final key = blockUri.queryParameters['key'] ?? _blockKey;
+      final key = _controller.blockActionKey(shouldBlock: true);
       if (key == null || key.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1079,14 +943,11 @@ class _OpenPostState extends State<OpenPost>
   Future<void> _sendBlockUnblockPostRequest(String urlPath, String keyValue,
       {required bool shouldBlock}) async {
     try {
-      final statusCode = await _openPostActionService.sendBlockUnblockRequest(
-        urlPath: urlPath,
-        keyValue: keyValue,
-        linkUsername: linkUsername ?? '',
-        sfwEnabled: _sfwEnabled,
-      );
+      final result =
+          await _controller.performBlockUnblock(urlPath, keyValue);
 
-      if (statusCode == null) {
+      if (!mounted) return;
+      if (result.status == OpenPostActionStatus.missingAuth) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Please log in to perform this action.'),
@@ -1096,12 +957,14 @@ class _OpenPostState extends State<OpenPost>
         return;
       }
 
-      if (statusCode == 200 || statusCode == 302) {
+      if (result.status == OpenPostActionStatus.success) {
         await _fetchUserPageLinks();
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content:
-                Text('${shouldBlock ? 'Author blocked' : 'Author unblocked'}'),
+            content: Text(
+              shouldBlock ? 'Author blocked' : 'Author unblocked',
+            ),
             backgroundColor: Colors.green,
           ),
         );
@@ -1115,6 +978,7 @@ class _OpenPostState extends State<OpenPost>
         );
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1125,69 +989,98 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
-  Future<void> _sendWatchUnwatchRequest(String urlPath,
+  Future<_WatchOutcome> _sendWatchUnwatchRequest(String urlPath,
       {required bool shouldWatch}) async {
-    final fullUrl = 'https://www.furaffinity.net$urlPath';
     try {
-      final statusCode = await _openPostActionService.sendAuthenticatedGet(
-        url: fullUrl,
-        sfwEnabled: _sfwEnabled,
-      );
-      if (statusCode == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
+      final result = await _controller.performWatchUnwatch(urlPath);
+      if (result.status == OpenPostActionStatus.missingAuth) {
+        return _WatchOutcome.missingAuth;
+      }
+      if (result.status == OpenPostActionStatus.success) {
+        await _fetchUserPageLinks();
+        return _WatchOutcome.success;
+      }
+      debugPrint(
+          'Failed to ${shouldWatch ? 'watch' : 'unwatch'} user. Status code: ${result.statusCode}');
+      return _WatchOutcome.failed;
+    } catch (e) {
+      debugPrint('Error during ${shouldWatch ? 'watch' : 'unwatch'}: $e');
+      return _WatchOutcome.error;
+    }
+  }
+
+  void _showWatchOutcomeSnackBar(_WatchOutcome outcome,
+      {required bool shouldWatch}) {
+    final messenger = rootMessengerKey.currentState;
+    if (messenger == null) return;
+    switch (outcome) {
+      case _WatchOutcome.missingAuth:
+        messenger.showSnackBar(
           const SnackBar(
             content: Text('Please log in to perform this action.'),
             backgroundColor: Colors.red,
           ),
         );
-        return;
-      }
-      if (statusCode == 200) {
-        await _fetchUserPageLinks();
-        ScaffoldMessenger.of(context).showSnackBar(
+      case _WatchOutcome.success:
+        messenger.showSnackBar(
           SnackBar(
             content: Text(
-                '${shouldWatch ? 'Now watching $username' : 'Stopped watching $username'}'),
+              shouldWatch
+                  ? 'Now watching $username'
+                  : 'Stopped watching $username',
+            ),
             backgroundColor: Colors.green,
           ),
         );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
+      case _WatchOutcome.failed:
+        messenger.showSnackBar(
           SnackBar(
             content:
                 Text('Failed to ${shouldWatch ? 'watch' : 'unwatch'} user.'),
             backgroundColor: Colors.red,
           ),
         );
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'An error occurred while trying to ${shouldWatch ? 'watch' : 'unwatch'} user.'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      case _WatchOutcome.error:
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+                'An error occurred while trying to ${shouldWatch ? 'watch' : 'unwatch'} user.'),
+            backgroundColor: Colors.red,
+          ),
+        );
     }
   }
 
   Future<void> _handleWatchButtonPressed() async {
+    if (_watchRequestInFlight) return;
     // When we skipped initial fetch (Browse/Search), fetch links on first tap
     if (watchLink == null && unwatchLink == null && username != null) {
       if (_watchLinksLoading) return;
-      setState(() => _watchLinksLoading = true);
+      setState(() => _controller.setWatchLinksLoading(true));
       await _fetchUserPageLinks();
       if (!mounted) return;
-      setState(() => _watchLinksLoading = false);
+      setState(() => _controller.setWatchLinksLoading(false));
       // After fetch: if already watching, button will show -Watch; else send watch request below
     }
-    if (isWatching) {
-      if (unwatchLink == null) return;
-      await _sendWatchUnwatchRequest(unwatchLink!, shouldWatch: false);
-    } else {
-      if (watchLink == null) return;
-      await _sendWatchUnwatchRequest(watchLink!, shouldWatch: true);
+    setState(() => _controller.setWatchRequestInFlight(true));
+    final shouldWatch = !isWatching;
+    var outcome = _WatchOutcome.failed;
+    try {
+      if (isWatching) {
+        if (unwatchLink == null) return;
+        outcome =
+            await _sendWatchUnwatchRequest(unwatchLink!, shouldWatch: false);
+      } else {
+        if (watchLink == null) return;
+        outcome =
+            await _sendWatchUnwatchRequest(watchLink!, shouldWatch: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _controller.setWatchRequestInFlight(false));
+      }
     }
+    _showWatchOutcomeSnackBar(outcome, shouldWatch: shouldWatch);
   }
 
   Future<void> hideComment(String hideLink, String commentId) async {
@@ -1215,10 +1108,8 @@ class _OpenPostState extends State<OpenPost>
 
     if (shouldHide == true) {
       try {
-        final statusCode = await _openPostActionService.sendAuthenticatedGet(
-          url: hideLink,
-          sfwEnabled: _sfwEnabled,
-        );
+        final statusCode = await _controller.sendAuthenticatedGet(hideLink);
+        if (!mounted) return;
         if (statusCode == null) return;
         if (statusCode == 200) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1237,55 +1128,24 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
-  Future<void> _fetchFavoriteLinks() async {
-    if (!await _openPostCookieService.hasAuthCookies()) {
-      return;
-    }
-
-    final postUrl = buildSubmissionViewUrl(widget.uniqueNumber);
-    final response = await _getWithSfwCookie(postUrl);
-
-    if (response.statusCode == 200) {
-      final decodedBody = decodeOpenPostFavoriteLinksBody(
-        response.body,
-        response.bodyBytes,
-      );
-      final document = await parseOpenPostHtmlDocument(decodedBody);
-      final favoriteLinks = parseSubmissionFavoriteLinksFromDocument(
-        document,
-        includeClassicFallback: true,
-      );
-
-      setState(() {
-        favLink = favoriteLinks.hasFavUrl
-            ? toRelativeFavoriteUrl(favoriteLinks.favUrl)
-            : null;
-        unfavLink = favoriteLinks.hasUnfavUrl
-            ? toRelativeFavoriteUrl(favoriteLinks.unfavUrl)
-            : null;
-        isFavorited = (unfavLink != null);
-      });
-    } else {
-      debugPrint('Failed to fetch favorite links: ${response.statusCode}');
-    }
-  }
-
   Future<void> _fetchPostDetails() async {
-    setState(() => isLoading = true);
+    setState(_controller.startLoading);
 
-    if (!await _openPostCookieService.hasAuthCookies()) {
-      setState(() => isLoading = false);
+    if (!await _controller.hasAuthCookies()) {
+      setState(_controller.stopLoading);
       return;
     }
-
-    final postUrl = buildSubmissionViewUrl(widget.uniqueNumber);
 
     try {
-      final response = await _getWithSfwCookie(postUrl);
+      final result = await _controller.loadDetails(
+        confirmNsfw: _showNSFWConfirmationDialog,
+        onNsfwAllowed: () => setState(() {}),
+      );
+      _observedFavoriteState = isFavorited;
+      setState(() {});
 
-      if (response.statusCode != 200) {
-        debugPrint('Failed to fetch post details: ${response.statusCode}');
-        setState(() => isLoading = false);
+      if (result.status == OpenPostDetailsLoadStatus.httpFailure) {
+        debugPrint('Failed to fetch post details: ${result.statusCode}');
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1299,14 +1159,9 @@ class _OpenPostState extends State<OpenPost>
         return;
       }
 
-      final decodedBody = decodeOpenPostResponseBody(response.bodyBytes);
-
-      final document = await parseOpenPostHtmlDocument(decodedBody);
-
-      if (hasMatureRatingNotice(document)) {
+      if (result.status == OpenPostDetailsLoadStatus.matureWarning) {
         debugPrint(
             'ERROR: Still got mature warning after retry - this should not happen');
-        setState(() => isLoading = false);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -1319,56 +1174,10 @@ class _OpenPostState extends State<OpenPost>
         return;
       }
 
-      final parsedPost = OpenPostApiService.parsePostDocument(document);
-      final parsedComments = OpenPostApiService.parseComments(document);
-
-      setState(() {
-        currentUsername = parsedPost.currentUsername;
-        username = parsedPost.username;
-        linkUsername = parsedPost.linkUsername;
-        profileImageUrl = parsedPost.profileImageUrl;
-        submissionTitle = parsedPost.submissionTitle;
-        fullViewImageUrl = parsedPost.fullViewImageUrl;
-        submissionDescription = parsedPost.submissionDescription;
-        rating = parsedPost.rating;
-
-        if (parsedPost.publicationTimeRaw != null &&
-            parsedPost.publicationTimeRaw!.isNotEmpty) {
-          _parsePublicationTime(parsedPost.publicationTimeRaw!);
-        }
-
-        favoritesCount = parsedPost.favoritesCount;
-        viewCount = parsedPost.viewCount;
-        commentsCount = parsedPost.commentsCount;
-
-        favLink = parsedPost.favLink;
-        unfavLink = parsedPost.unfavLink;
-        isFavorited = parsedPost.isFavorited;
-
-        category = parsedPost.category;
-        type = parsedPost.type;
-        species = parsedPost.species;
-        gender = parsedPost.gender;
-        size = parsedPost.size;
-        fileSize = parsedPost.fileSize;
-        keywords = parsedPost.keywords;
-        keywordTags = parsedPost.keywordTags;
-        metaKeywordTags = parsedPost.metaKeywordTags;
-        tagBlocklistNonce = parsedPost.tagBlocklistNonce;
-
-        imageWidth = parsedPost.imageWidth;
-        imageHeight = parsedPost.imageHeight;
-
-        comments = parsedComments;
-        commentsCount = parsedComments.length;
-        _detailsLoaded = true;
-        isLoading = false;
-      });
-
       debugPrint('Post loaded successfully: $submissionTitle');
     } catch (e) {
       debugPrint('Error fetching post details: $e');
-      setState(() => isLoading = false);
+      setState(() {});
 
       if (mounted) {
         String errorMessage = 'Failed to load submission';
@@ -1399,10 +1208,9 @@ class _OpenPostState extends State<OpenPost>
 
   Future<void> _handleDeletePost() async {
     try {
-      final result = await _openPostActionService.prepareDeletion(
-        submissionId: widget.uniqueNumber,
-      );
+      final result = await _controller.prepareDeletion();
 
+      if (!mounted) return;
       if (result == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1437,6 +1245,7 @@ class _OpenPostState extends State<OpenPost>
     } catch (e, stackTrace) {
       debugPrint('Error initiating deletion: $e');
       debugPrint('Stack trace: $stackTrace');
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('An unexpected error occurred.'),
@@ -1556,14 +1365,12 @@ class _OpenPostState extends State<OpenPost>
     String password,
   ) async {
     try {
-      final success = await _openPostActionService.confirmDeletion(
-        confirmValue: confirmationData.confirmValue,
-        deleteSubmissionsSubmitValue:
-            confirmationData.deleteSubmissionsSubmitValue,
-        submissionIdValue: confirmationData.submissionIdValue,
+      final success = await _controller.confirmDeletion(
+        confirmationData: confirmationData,
         password: password,
       );
 
+      if (!mounted) return;
       if (success == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1588,6 +1395,7 @@ class _OpenPostState extends State<OpenPost>
         );
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('An error occurred while deleting the submission.'),
@@ -1597,16 +1405,17 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
-  void _showInfoDialog() {
+  Future<void> _showInfoDialog() async {
     _dismissCommentComposerFocus();
     _suppressNextRouteDetach = true;
-    showDialog(
+    final selectedFolder = await showDialog<OpenPostFolderLink>(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Post Information'),
           content: SingleChildScrollView(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (category != null)
@@ -1644,12 +1453,44 @@ class _OpenPostState extends State<OpenPost>
                     'File Size: $fileSize',
                     style: const TextStyle(fontSize: 16),
                   ),
+                if (folders.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Folders',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final folder in folders)
+                    Semantics(
+                      button: true,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () =>
+                            Navigator.of(dialogContext).pop(folder),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              folder.name,
+                              style: const TextStyle(
+                                color: Color(0xFFE09321),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('Close'),
             ),
           ],
@@ -1658,6 +1499,9 @@ class _OpenPostState extends State<OpenPost>
     ).whenComplete(() {
       _suppressNextRouteDetach = false;
     });
+
+    if (!mounted || selectedFolder == null) return;
+    await handleFALink(context, selectedFolder.url);
   }
 
   Future<void> _openImageInspectScreen(String imageUrl) async {
@@ -1673,27 +1517,6 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
-  void _parsePublicationTime(String rawTime) {
-    try {
-      final parsed = parseSubmissionPublicationTime(
-        rawTime,
-        applyDstCorrection: isDstCorrectionApplied,
-      );
-      if (parsed != null) {
-        publicationTime = parsed;
-        debugPrint("Successfully parsed FA date: $publicationTime");
-        return;
-      }
-
-      debugPrint(
-          "Could not parse date with any format. Raw string: '$rawTime'");
-    } catch (e, stackTrace) {
-      debugPrint("Error parsing publication time: $e");
-      debugPrint("Raw time string was: '$rawTime'");
-      debugPrint("Stack trace: $stackTrace");
-    }
-  }
-
   String? getFormattedPublicationTime() {
     if (publicationTime == null) return null;
     final localTime = publicationTime!.toLocal();
@@ -1701,27 +1524,16 @@ class _OpenPostState extends State<OpenPost>
   }
 
   void _sharePost() {
-    final postUrl = buildSubmissionViewUrl(widget.uniqueNumber);
-    final shareContent = '$postUrl';
-    SharePlus.instance.share(
-      ShareParams(
-        text: shareContent,
-        subject: submissionTitle ?? 'Fur Affinity Post',
-      ),
+    final postUrl = _controller.submissionViewUrl;
+    final shareContent = postUrl;
+    const FaShareService().shareText(
+      text: shareContent,
+      subject: submissionTitle ?? 'Fur Affinity Post',
     );
   }
 
   void _addComment(String commentText) {
-    setState(() {
-      comments.add({
-        'profileImage': null,
-        'username': 'You',
-        'text': commentText,
-        'width': 100.0,
-        'isOP': false,
-      });
-      commentsCount = (commentsCount) + 1;
-    });
+    setState(() => _controller.addComment(commentText));
   }
 
   void _syncCommentComposerExpansion() {
@@ -1771,16 +1583,10 @@ class _OpenPostState extends State<OpenPost>
       _commentDraftHasText.value = hasText;
     }
 
-    final int collapsedLines = _collapsedComposerLines(_commentController.text);
+    final int collapsedLines = collapsedComposerLines(_commentController.text);
     if (collapsedLines != _commentDraftCollapsedLines.value) {
       _commentDraftCollapsedLines.value = collapsedLines;
     }
-  }
-
-  int _collapsedComposerLines(String text) {
-    if (text.isEmpty) return 1;
-    final lines = '\n'.allMatches(text).length + 1;
-    return lines.clamp(1, 6);
   }
 
   Future<void> _sendInlineComment() async {
@@ -1789,10 +1595,7 @@ class _OpenPostState extends State<OpenPost>
     _isSendingInlineComment.value = true;
 
     try {
-      final success = await _postCommentService.submitComment(
-        message: commentText,
-        submissionId: widget.uniqueNumber,
-      );
+      final success = await _controller.submitComment(commentText);
 
       if (!mounted) return;
 
@@ -1802,6 +1605,7 @@ class _OpenPostState extends State<OpenPost>
         _commentFocusNode.unfocus();
         await _fetchPostDetails();
 
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Comment posted!'),
@@ -1834,42 +1638,6 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
-  Widget _buildComposerSendButton({
-    required bool canSend,
-    required bool isSending,
-    bool compact = false,
-  }) {
-    final buttonSize = compact ? 30.0 : 40.0;
-
-    if (isSending) {
-      return SizedBox(
-        width: buttonSize,
-        height: buttonSize,
-        child: const Center(
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      );
-    }
-
-    return IconButton(
-      padding: EdgeInsets.zero,
-      constraints: BoxConstraints.tightFor(
-        width: buttonSize,
-        height: buttonSize,
-      ),
-      visualDensity: VisualDensity.compact,
-      icon: Icon(
-        Icons.send,
-        color: canSend ? const Color(0xFFE09321) : Colors.white54,
-      ),
-      onPressed: canSend ? _sendInlineComment : null,
-    );
-  }
-
   Future<void> _unhideComment(String unhideLink, String commentId) async {
     final shouldUnhide = await showDialog<bool>(
       context: context,
@@ -1893,10 +1661,9 @@ class _OpenPostState extends State<OpenPost>
 
     if (shouldUnhide == true) {
       try {
-        final statusCode = await _openPostActionService.sendAuthenticatedGet(
-          url: unhideLink,
-          sfwEnabled: _sfwEnabled,
-        );
+        final statusCode =
+            await _controller.sendAuthenticatedGet(unhideLink);
+        if (!mounted) return;
         if (statusCode == null) return;
         if (statusCode == 200) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1918,53 +1685,32 @@ class _OpenPostState extends State<OpenPost>
   /// Downloads the image from [imageUrl] and saves it to the gallery.
   Future<void> _downloadImage(BuildContext context, String imageUrl) async {
     try {
-      bool isPermissionGranted = false;
-
-      if (Platform.isAndroid) {
-        isPermissionGranted = await _requestPermissionAndroid();
-      } else if (Platform.isIOS) {
-        if (await Permission.photosAddOnly.request().isGranted) {
-          isPermissionGranted = true;
-        }
-      }
-
-      if (isPermissionGranted) {
-        final bytes = await _openPostImageService.fetchImageBytes(imageUrl) ??
-            await _loadDefaultImageBytes();
-
-        // Save image to gallery
-        final result = await SaverGallery.saveImage(
-          bytes,
-          quality: 80,
-          fileName: "image_${DateTime.now().millisecondsSinceEpoch}.jpg",
-          skipIfExists: false,
-          androidRelativePath: "Pictures/YourAppName/images",
-        );
-
-        if (result.isSuccess) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Image saved to gallery!'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Failed to save image to gallery.'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      } else {
+      final result = await _controller.exportToGallery(imageUrl);
+      if (!context.mounted) return;
+      if (result.status == OpenPostMediaExportStatus.permissionDenied) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Photo permission denied'),
             backgroundColor: Colors.red,
           ),
         );
+      } else if (result.status == OpenPostMediaExportStatus.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Image saved to gallery!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to save image to gallery.'),
+            backgroundColor: Colors.red,
+          ),
+        );
       }
     } catch (e) {
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to download image: $e'),
@@ -1978,17 +1724,9 @@ class _OpenPostState extends State<OpenPost>
   /// Downloads the image, writes it to a temporary file, then triggers sharing.
   Future<void> _shareImage(BuildContext context, String imageUrl) async {
     try {
-      bool isPermissionGranted = false;
-
-      if (Platform.isAndroid) {
-        isPermissionGranted = await _requestPermissionAndroid();
-      } else if (Platform.isIOS) {
-        if (await Permission.photosAddOnly.request().isGranted) {
-          isPermissionGranted = true;
-        }
-      }
-
-      if (!isPermissionGranted) {
+      final result = await _controller.shareFromUrl(imageUrl);
+      if (!context.mounted) return;
+      if (result.status == OpenPostMediaExportStatus.permissionDenied) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Permission denied'),
@@ -1997,20 +1735,8 @@ class _OpenPostState extends State<OpenPost>
         );
         return;
       }
-
-      final bytes = await _openPostImageService.fetchImageBytes(imageUrl) ??
-          await _loadDefaultImageBytes();
-
-      final tempDir = Directory.systemTemp;
-      final tempFile = await File(
-              '${tempDir.path}/shared_image_${DateTime.now().millisecondsSinceEpoch}.jpg')
-          .create();
-      await tempFile.writeAsBytes(bytes);
-
-      await SharePlus.instance.share(
-        ShareParams(files: [XFile(tempFile.path)]),
-      );
     } catch (e) {
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to share image: $e'),
@@ -2020,34 +1746,13 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
-  /// Loads default image bytes from assets if image download fails.
-  Future<Uint8List> _loadDefaultImageBytes() async {
-    final byteData = await rootBundle.load('assets/images/defaultpic.gif');
-    return byteData.buffer.asUint8List();
-  }
-
-  /// Requests photo/storage permission on Android.
-  /// Returns true if granted, false otherwise.
-  Future<bool> _requestPermissionAndroid() async {
-    final androidInfo = await DeviceInfoPlugin().androidInfo;
-    final sdkInt = androidInfo.version.sdkInt;
-
-    if (sdkInt >= 33) {
-      final status = await Permission.photos.request();
-      return status.isGranted;
-    } else {
-      final status = await Permission.storage.request();
-      return status.isGranted;
-    }
-  }
-
   String fixTruncatedLinks(String htmlContent) {
-    return replaceTruncatedSubmissionLinks(htmlContent);
+    return _controller.normalizeSubmissionHtml(htmlContent);
   }
 
   /// Returns the full URL from a truncated comment link.
   String? _getFullLinkFromCommentHtml(String commentHtml, String truncatedUrl) {
-    return findFullShortenedCommentLink(commentHtml, truncatedUrl);
+    return _controller.findFullCommentLink(commentHtml, truncatedUrl);
   }
 
   String _getFullLinkFromCommentSource(String truncatedUrl,
@@ -2071,7 +1776,7 @@ class _OpenPostState extends State<OpenPost>
           context,
           UserProfileScreen.route(
             nickname: target.username!,
-            initialSection: ProfileSection.Gallery,
+            initialSection: ProfileSection.gallery,
           ),
         );
         return;
@@ -2088,9 +1793,18 @@ class _OpenPostState extends State<OpenPost>
           context,
           UserProfileScreen.route(
             nickname: tappedUsername,
-            initialSection: ProfileSection.Gallery,
+            initialSection: ProfileSection.gallery,
             initialFolderUrl: folderUrl,
             initialFolderName: folderName,
+          ),
+        );
+        return;
+      case FALinkTargetType.scraps:
+        Navigator.push(
+          context,
+          UserProfileScreen.route(
+            nickname: target.username!,
+            initialSection: ProfileSection.scraps,
           ),
         );
         return;
@@ -2105,7 +1819,7 @@ class _OpenPostState extends State<OpenPost>
           context,
           UserProfileScreen.route(
             nickname: target.username!,
-            initialSection: ProfileSection.Journals,
+            initialSection: ProfileSection.journals,
           ),
         );
         return;
@@ -2113,6 +1827,8 @@ class _OpenPostState extends State<OpenPost>
         Navigator.push(
           context,
           MaterialPageRoute(
+            settings:
+                const AnalyticsRouteSettings(AppScreens.journalDetails),
             builder: (context) => OpenJournal(uniqueNumber: target.journalId!),
           ),
         );
@@ -2132,58 +1848,94 @@ class _OpenPostState extends State<OpenPost>
     }
   }
 
-  void _showEditDialog() {
+  Future<void> _showEditDialog() async {
     _dismissCommentComposerFocus();
     _suppressNextRouteDetach = true;
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('Edit Submission'),
-          content: const Text('What do you want to do?'),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(context).pop();
-                _suppressNextRouteDetach = false;
-                _openSubmissionEdit('info');
-              },
-              child: const Text('Edit Submission Info'),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.of(context).pop();
-                _suppressNextRouteDetach = false;
-                _openSubmissionEdit('file');
-              },
-              child: const Text('Update Source File'),
-            ),
-          ],
-        );
-      },
-    ).whenComplete(() {
+    String? type;
+    try {
+      type = await showDialog<String>(
+        context: context,
+        builder: (context) {
+          return AlertDialog(
+            title: const Text('Edit Submission'),
+            content: const Text('What do you want to do?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop('info'),
+                child: const Text(
+                  'Edit Submission Info',
+                  style: TextStyle(color: Color(0xFFE09321)),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop('thumbnail'),
+                child: const Text(
+                  'Update Thumbnail',
+                  style: TextStyle(color: Color(0xFFE09321)),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop('file'),
+                child: const Text(
+                  'Update Source File',
+                  style: TextStyle(color: Color(0xFFE09321)),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
       _suppressNextRouteDetach = false;
-    });
-  }
-
-  void _openSubmissionEdit(String type) {
-    String editUrl;
-    if (type == 'info') {
-      editUrl =
-          'https://www.furaffinity.net/controls/submissions/changeinfo/${widget.uniqueNumber}/';
-    } else {
-      editUrl =
-          'https://www.furaffinity.net/controls/submissions/changesubmission/${widget.uniqueNumber}/';
     }
 
-    Navigator.push(
+    if (!mounted || type == null) return;
+    await _openSubmissionEdit(type);
+  }
+
+  Future<void> _openSubmissionEdit(String type) async {
+    late final String editUrl;
+    late final String title;
+    switch (type) {
+      case 'info':
+        editUrl = _controller.buildChangeInfoUrl();
+        title = 'Edit Submission Info';
+        break;
+      case 'thumbnail':
+        editUrl = _controller.buildChangeThumbnailUrl();
+        title = 'Update Thumbnail';
+        break;
+      case 'file':
+        editUrl = _controller.buildChangeSubmissionUrl();
+        title = 'Update Source File';
+        break;
+      default:
+        return;
+    }
+
+    await _prepareForInternalWebViewNavigation();
+    if (!mounted) return;
+
+    await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => EditSubmissionScreen(initialUrl: editUrl),
+        settings: const AnalyticsRouteSettings(AppScreens.editSubmission),
+        builder: (context) => EditSubmissionScreen(
+          initialUrl: editUrl,
+          title: title,
+        ),
       ),
-    ).then((_) {
-      _fetchPostDetails();
-    });
+    );
+    if (!mounted) return;
+    _fetchPostDetails();
+  }
+
+  Future<void> _openManageSubmissions() async {
+    await _prepareForInternalWebViewNavigation();
+    if (!mounted) return;
+    await Navigator.of(context).push(ManageSubmissionsScreen.route());
+    if (!mounted) return;
+    await _fetchPostDetails();
   }
 
   Future<bool> _confirmClosePostIfNeeded() async {
@@ -2245,38 +1997,6 @@ class _OpenPostState extends State<OpenPost>
     return true;
   }
 
-  Future<void> _sendFavoriteRequest(bool shouldFavorite) async {
-    String? url;
-    if (shouldFavorite) {
-      if (favLink != null) {
-        url = 'https://www.furaffinity.net$favLink';
-      } else {
-        return;
-      }
-    } else {
-      if (unfavLink != null) {
-        url = 'https://www.furaffinity.net$unfavLink';
-      } else {
-        return;
-      }
-    }
-
-    try {
-      final statusCode = await _openPostActionService.sendAuthenticatedGet(
-        url: url,
-        sfwEnabled: _sfwEnabled,
-      );
-      if (statusCode == null) return;
-      if (statusCode == 200) {
-        await _fetchFavoriteLinks();
-      } else {
-        debugPrint('Failed to toggle favorite: $statusCode');
-      }
-    } catch (e) {
-      debugPrint('Error toggling favorite: $e');
-    }
-  }
-
   Future<bool> _toggleFavorite(bool isLiked) async {
     String normalizedCurrent =
         normalizeFAUsernameForComparison(currentUsername);
@@ -2292,19 +2012,13 @@ class _OpenPostState extends State<OpenPost>
       return isLiked;
     }
 
-    bool newLikeState = !isLiked;
-    setState(() {
-      isFavorited = newLikeState;
-      favoritesCount += newLikeState ? 1 : -1;
-    });
-
-    _pendingFavoriteState = newLikeState;
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(seconds: 2), () async {
-      await _sendFavoriteRequest(_pendingFavoriteState);
-    });
-
-    return newLikeState;
+    return _favoriteStateController.toggle(
+      submissionId: widget.uniqueNumber,
+      fallbackIsFavorite: _controller.isFavorited,
+      favUrl: _controller.favLink,
+      unfavUrl: _controller.unfavLink,
+      sfwEnabled: _controller.sfwEnabled,
+    );
   }
 
   void _onBackSwipeAnimationTick() {
@@ -2568,14 +2282,18 @@ class _OpenPostState extends State<OpenPost>
   @override
   Widget build(BuildContext context) {
     final translatorSettings = context.watch<TranslatorSettingsProvider>();
+    final commentSettings = context.watch<CommentSettingsProvider>();
     final bool showLoadingIndicator = !_detailsLoaded || !_webViewLoaded;
     final double viewPaddingBottom = MediaQuery.viewPaddingOf(context).bottom;
     return ExcludeSemantics(
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: const SystemUiOverlayStyle(
-          systemNavigationBarColor: Colors.black,
+        value: SystemUiOverlayStyle(
+          systemNavigationBarColor:
+              _submissionSnackBarColor ?? Colors.black,
+          systemNavigationBarDividerColor: Colors.transparent,
           systemNavigationBarIconBrightness: Brightness.light,
-          statusBarColor: Color(0xFF111111),
+          systemNavigationBarContrastEnforced: false,
+          statusBarColor: const Color(0xFF111111),
           statusBarIconBrightness: Brightness.light,
         ),
         child: ValueListenableBuilder<bool>(
@@ -2637,6 +2355,12 @@ class _OpenPostState extends State<OpenPost>
                             currentUsername == username) {
                           menuItems.add(
                             const PopupMenuItem<String>(
+                              value: 'manage',
+                              child: Text('Manage'),
+                            ),
+                          );
+                          menuItems.add(
+                            const PopupMenuItem<String>(
                               value: 'edit',
                               child: Text('Edit'),
                             ),
@@ -2691,28 +2415,31 @@ class _OpenPostState extends State<OpenPost>
                               _suppressNextRouteDetach = false;
                             });
 
+                            if (!context.mounted) return;
                             switch (selected) {
                               case 'report':
-                                launchUrlString(
-                                    'https://www.furaffinity.net/controls/troubletickets/');
+                                launchUrlString(_controller.troubleTicketsUrl);
                                 break;
                               case 'block_unblock':
                                 await _handleBlockUnblock();
                                 break;
                               case 'info':
-                                _showInfoDialog();
+                                await _showInfoDialog();
                                 break;
                               case 'edit':
-                                _showEditDialog();
+                                await _showEditDialog();
+                                break;
+                              case 'manage':
+                                await _openManageSubmissions();
                                 break;
                               case 'delete':
                                 _handleDeletePost();
                                 break;
                               case 'copy_link':
-                                final postUrl =
-                                    buildSubmissionViewUrl(widget.uniqueNumber);
+                                final postUrl = _controller.submissionViewUrl;
                                 await Clipboard.setData(
                                     ClipboardData(text: postUrl));
+                                if (!context.mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                     content: Text('Link copied to clipboard'),
@@ -2746,6 +2473,8 @@ class _OpenPostState extends State<OpenPost>
                         child: NotificationListener<ScrollNotification>(
                           onNotification: _handlePostScrollNotification,
                           child: RefreshIndicator(
+                            color: const Color(0xFFE09321),
+                            backgroundColor: Colors.black,
                             onRefresh: () async {
                               await _fetchPostDetails();
                             },
@@ -2925,58 +2654,60 @@ class _OpenPostState extends State<OpenPost>
                                                 SizedBox(
                                                   width: 94,
                                                   height: 24,
-                                                  child: ElevatedButton(
-                                                    onPressed: _watchLinksLoading
-                                                        ? null
-                                                        : () =>
-                                                            _handleWatchButtonPressed(),
-                                                    style: ElevatedButton
-                                                        .styleFrom(
-                                                      backgroundColor:
-                                                          isWatching
-                                                              ? Colors.black
-                                                              : const Color(
-                                                                  0xFFE09321),
-                                                      shape:
-                                                          RoundedRectangleBorder(
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(2),
-                                                      ),
-                                                      side: const BorderSide(
-                                                          color: Color(
-                                                              0xFFE09321)),
-                                                    ),
-                                                    child: FittedBox(
-                                                      fit: BoxFit.scaleDown,
-                                                      child: _watchLinksLoading
-                                                          ? const SizedBox(
-                                                              width: 14,
-                                                              height: 14,
-                                                              child:
-                                                                  CircularProgressIndicator(
-                                                                strokeWidth: 2,
-                                                                color: Colors
-                                                                    .white,
+                                                  child:
+                                                      (_watchLinksLoading ||
+                                                              _watchRequestInFlight)
+                                                          ? const Center(
+                                                              child: SizedBox(
+                                                                width: 14,
+                                                                height: 14,
+                                                                child:
+                                                                    CircularProgressIndicator(
+                                                                  strokeWidth: 2,
+                                                                  color: Color(
+                                                                      0xFFE09321),
+                                                                ),
                                                               ),
                                                             )
-                                                          : Text(
-                                                              isWatching
-                                                                  ? "-Watch"
-                                                                  : "+Watch",
-                                                              style: TextStyle(
-                                                                color: isWatching
-                                                                    ? Colors
-                                                                        .white
-                                                                    : Colors
+                                                          : ElevatedButton(
+                                                              onPressed: () =>
+                                                                  _handleWatchButtonPressed(),
+                                                              style: ElevatedButton
+                                                                  .styleFrom(
+                                                                backgroundColor:
+                                                                    isWatching
+                                                                        ? Colors
+                                                                            .black
+                                                                        : const Color(
+                                                                            0xFFE09321),
+                                                                shape:
+                                                                    RoundedRectangleBorder(
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(
+                                                                              2),
+                                                                ),
+                                                                side: const BorderSide(
+                                                                    color: Color(
+                                                                        0xFFE09321)),
+                                                              ),
+                                                              child: FittedBox(
+                                                                fit: BoxFit
+                                                                    .scaleDown,
+                                                                child: Text(
+                                                                  isWatching
+                                                                      ? "-Watch"
+                                                                      : "+Watch",
+                                                                  style: const TextStyle(
+                                                                    color: Colors
                                                                         .white,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .bold,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .bold,
+                                                                  ),
+                                                                ),
                                                               ),
                                                             ),
-                                                    ),
-                                                  ),
                                                 ),
                                             ],
                                           ),
@@ -3013,6 +2744,7 @@ class _OpenPostState extends State<OpenPost>
                                                 _suppressNextRouteDetach =
                                                     false;
                                               });
+                                              if (!context.mounted) return;
                                               if (selected == 'download') {
                                                 debugPrint(
                                                     "$fullViewImageUrl image2");
@@ -3040,61 +2772,57 @@ class _OpenPostState extends State<OpenPost>
                                                           : 16 / 9;
                                                   return AspectRatio(
                                                     aspectRatio: aspectRatio,
-                                                    child: InteractiveViewer(
-                                                      minScale: 1.0,
-                                                      maxScale: 10.0,
-                                                      child: FaNetworkImage(
-                                                        fullViewImageUrl!,
-                                                        fit: BoxFit.contain,
-                                                        loadingBuilder: (
-                                                          BuildContext context,
-                                                          Widget child,
-                                                          ImageChunkEvent?
-                                                              loadingProgress,
-                                                        ) {
-                                                          if (loadingProgress ==
-                                                              null) {
-                                                            return child;
-                                                          }
-                                                          return Container(
-                                                            color: Colors.black,
-                                                            child: Center(
-                                                              child:
-                                                                  CircularProgressIndicator(
-                                                                value: loadingProgress
-                                                                            .expectedTotalBytes !=
-                                                                        null
-                                                                    ? loadingProgress
-                                                                            .cumulativeBytesLoaded /
-                                                                        (loadingProgress.expectedTotalBytes ??
-                                                                            1)
-                                                                    : null,
-                                                                valueColor:
-                                                                    const AlwaysStoppedAnimation<
-                                                                        Color>(
-                                                                  Color(
-                                                                      0xFFE09321),
-                                                                ),
+                                                    child: FaNetworkImage(
+                                                      fullViewImageUrl!,
+                                                      fit: BoxFit.contain,
+                                                      loadingBuilder: (
+                                                        BuildContext context,
+                                                        Widget child,
+                                                        ImageChunkEvent?
+                                                            loadingProgress,
+                                                      ) {
+                                                        if (loadingProgress ==
+                                                            null) {
+                                                          return child;
+                                                        }
+                                                        return Container(
+                                                          color: Colors.black,
+                                                          child: Center(
+                                                            child:
+                                                                CircularProgressIndicator(
+                                                              value: loadingProgress
+                                                                          .expectedTotalBytes !=
+                                                                      null
+                                                                  ? loadingProgress
+                                                                          .cumulativeBytesLoaded /
+                                                                      (loadingProgress.expectedTotalBytes ??
+                                                                          1)
+                                                                  : null,
+                                                              valueColor:
+                                                                  const AlwaysStoppedAnimation<
+                                                                      Color>(
+                                                                Color(
+                                                                    0xFFE09321),
                                                               ),
                                                             ),
-                                                          );
-                                                        },
-                                                        errorBuilder: (context,
-                                                            error, stackTrace) {
-                                                          return Container(
-                                                            color: Colors.black,
-                                                            child: const Center(
-                                                              child: Icon(
-                                                                Icons
-                                                                    .error_outline,
-                                                                color:
-                                                                    Colors.red,
-                                                                size: 40,
-                                                              ),
+                                                          ),
+                                                        );
+                                                      },
+                                                      errorBuilder: (context,
+                                                          error, stackTrace) {
+                                                        return Container(
+                                                          color: Colors.black,
+                                                          child: const Center(
+                                                            child: Icon(
+                                                              Icons
+                                                                  .error_outline,
+                                                              color:
+                                                                  Colors.red,
+                                                              size: 40,
                                                             ),
-                                                          );
-                                                        },
-                                                      ),
+                                                          ),
+                                                        );
+                                                      },
                                                     ),
                                                   );
                                                 },
@@ -3187,6 +2915,50 @@ class _OpenPostState extends State<OpenPost>
                                         color: Color(0xFF111111),
                                         thickness: 3.0,
                                       ),
+                                      if (submissionAttachment != null)
+                                        OpenPostSubmissionContent(
+                                          attachment: submissionAttachment!,
+                                          onDownload: () =>
+                                              _controller.downloadSubmissionFile(
+                                            submissionAttachment!,
+                                          ),
+                                          onShowMessage:
+                                              _showSubmissionMessage,
+                                          routeDetached:
+                                              _isPostWebViewDetached,
+                                          selectionAreaKey:
+                                              _submissionContentSelectionKey,
+                                          onSelectionChanged:
+                                              _updateSubmissionContentSelectedText,
+                                          contextMenuBuilder:
+                                              ReadOnlySelectionContextMenu
+                                                  .builder(
+                                            selectedTextProvider: () =>
+                                                _submissionContentSelectedText,
+                                            includeIosTranslate: true,
+                                          ),
+                                        ),
+                                      if (submissionAttachment != null &&
+                                          submissionDescription != null)
+                                        const Divider(
+                                          height: 2.0,
+                                          color: Color(0xFF111111),
+                                          thickness: 2.0,
+                                        ),
+                                      if (submissionAttachment != null &&
+                                          submissionDescription != null)
+                                        const Divider(
+                                          height: 3.0,
+                                          color: Colors.black,
+                                          thickness: 3.0,
+                                        ),
+                                      if (submissionAttachment != null &&
+                                          submissionDescription != null)
+                                        const Divider(
+                                          height: 4.0,
+                                          color: Color(0xFF111111),
+                                          thickness: 4.0,
+                                        ),
                                       if (submissionDescription != null)
                                         Padding(
                                           padding: const EdgeInsets.only(
@@ -3227,6 +2999,7 @@ class _OpenPostState extends State<OpenPost>
                                                 _suppressNextRouteDetach =
                                                     false;
                                               });
+                                              if (!context.mounted) return;
                                               if (selected == 'copy') {
                                                 String? plainText =
                                                     await _submissionWebViewKey
@@ -3236,6 +3009,7 @@ class _OpenPostState extends State<OpenPost>
                                                   await Clipboard.setData(
                                                       ClipboardData(
                                                           text: plainText));
+                                                  if (!context.mounted) return;
                                                   ScaffoldMessenger.of(context)
                                                       .showSnackBar(
                                                     const SnackBar(
@@ -3247,6 +3021,10 @@ class _OpenPostState extends State<OpenPost>
                                                 Navigator.push(
                                                   context,
                                                   MaterialPageRoute(
+                                                    settings:
+                                                        const AnalyticsRouteSettings(
+                                                      AppScreens.documentViewer,
+                                                    ),
                                                     builder: (context) =>
                                                         SubmissionDescriptionWebViewScreen(
                                                       submissionId:
@@ -3267,6 +3045,8 @@ class _OpenPostState extends State<OpenPost>
                                               forceHybridComposition: false,
                                               routeDetached:
                                                   _isPostWebViewDetached,
+                                              onBeforeInternalNavigation:
+                                                  _prepareForInternalWebViewNavigation,
                                               enableScrollPerformancePause:
                                                   _webViewScrollOptimizationEnabled &&
                                                       _enableScrollWebViewPause,
@@ -3341,6 +3121,9 @@ class _OpenPostState extends State<OpenPost>
                                     await Navigator.push(
                                       context,
                                       MaterialPageRoute(
+                                        settings: const AnalyticsRouteSettings(
+                                          AppScreens.addComment,
+                                        ),
                                         builder: (context) => AddCommentScreen(
                                           submissionTitle: submissionTitle ?? '',
                                           onSendComment: _addComment,
@@ -3371,6 +3154,11 @@ class _OpenPostState extends State<OpenPost>
                                                           Navigator.push(
                                                             context,
                                                             MaterialPageRoute(
+                                                              settings:
+                                                                  const AnalyticsRouteSettings(
+                                                                AppScreens
+                                                                    .newNote,
+                                                              ),
                                                               builder: (context) =>
                                                                   NewMessageScreen(
                                                                 recipient:
@@ -3413,7 +3201,7 @@ class _OpenPostState extends State<OpenPost>
                                                                   linkUsername!,
                                                               initialSection:
                                                                   ProfileSection
-                                                                      .Gallery,
+                                                                      .gallery,
                                                             ),
                                                           );
                                                         } else {
@@ -3433,8 +3221,8 @@ class _OpenPostState extends State<OpenPost>
                                                     ),
                                                   ),
                                                   Expanded(
-                                                    child: IconButton(
-                                                      icon: LikeButton(
+                                                    child: Center(
+                                                      child: LikeButton(
                                                         isLiked: isFavorited,
                                                         size: 26,
                                                         circleColor:
@@ -3468,11 +3256,6 @@ class _OpenPostState extends State<OpenPost>
                                                                     500),
                                                         onTap: _toggleFavorite,
                                                       ),
-                                                      onPressed: () {
-                                                        _toggleFavorite(
-                                                            isFavorited);
-                                                      },
-                                                      splashRadius: 24,
                                                     ),
                                                   ),
                                                   Expanded(
@@ -3532,23 +3315,21 @@ class _OpenPostState extends State<OpenPost>
                                     ],
                                   ),
                                 ),
-                                ..._buildCommentSlivers(translatorSettings),
+                                ..._buildCommentSlivers(
+                                  translatorSettings,
+                                  commentSettings.collapsibleCommentsEnabled,
+                                ),
                                 SliverToBoxAdapter(
-                                  child: ListenableBuilder(
-                                    listenable: Listenable.merge([
-                                      _isCommentComposerExpanded,
-                                      _commentDraftCollapsedLines,
-                                    ]),
-                                    builder: (context, _) {
-                                      final isExpanded =
-                                          _isCommentComposerExpanded.value;
-                                      final collapsedPreviewLines =
-                                          _commentDraftCollapsedLines.value;
-                                      final composerSpacerHeight = isExpanded
-                                          ? 198.0
-                                          : (72.0 +
-                                              ((collapsedPreviewLines - 1) *
-                                                  24.0));
+                                  child: ValueListenableBuilder<int>(
+                                    valueListenable:
+                                        _commentDraftCollapsedLines,
+                                    builder:
+                                        (context, collapsedPreviewLines, _) {
+                                      final composerSpacerHeight =
+                                          inlineCommentComposerClearance(
+                                        collapsedLines: collapsedPreviewLines,
+                                        viewPaddingBottom: viewPaddingBottom,
+                                      );
                                       return SizedBox(
                                           height: composerSpacerHeight);
                                     },
@@ -3575,6 +3356,36 @@ class _OpenPostState extends State<OpenPost>
                           },
                         ),
                       ),
+                      if (!showLoadingIndicator)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: InlineCommentComposer(
+                            controller: _commentController,
+                            focusNode: _commentFocusNode,
+                            keyboardInset: _keyboardInset,
+                            isExpanded: _isCommentComposerExpanded,
+                            collapsedLines: _commentDraftCollapsedLines,
+                            hasText: _commentDraftHasText,
+                            showScrollToTop: _showScrollToTopNotifier,
+                            isSending: _isSendingInlineComment,
+                            viewPaddingBottom: viewPaddingBottom,
+                            scrollToTopHeroTag: 'scroll_top',
+                            onPointerDown:
+                                _handleCommentComposerPointerDown,
+                            onScrollToTop: () {
+                              _scrollController.animateTo(
+                                0,
+                                duration:
+                                    const Duration(milliseconds: 300),
+                                curve: Curves.easeOut,
+                              );
+                            },
+                            onSend: _sendInlineComment,
+                            onKeyboardClosing: _dismissCommentComposerFocus,
+                          ),
+                        ),
                       if (showLoadingIndicator)
                         Container(
                           color: const Color(0xFF000000),
@@ -3589,247 +3400,6 @@ class _OpenPostState extends State<OpenPost>
                     ],
                   ),
                 ),
-                bottomNavigationBar: showLoadingIndicator
-                    ? null
-                    : RepaintBoundary(
-                        child: Container(
-                          color: Colors.black,
-                          child: SafeArea(
-                            bottom: true,
-                            child: ListenableBuilder(
-                              listenable: Listenable.merge([
-                                _keyboardInset,
-                                _isCommentComposerExpanded,
-                              ]),
-                              builder: (context, _) {
-                                final keyboardInset = _keyboardInset.value;
-                                return Padding(
-                                  padding: EdgeInsets.only(
-                                    left: 8,
-                                    right: 8,
-                                    bottom: keyboardInset > 0
-                                        ? (keyboardInset -
-                                                viewPaddingBottom +
-                                                8)
-                                            .clamp(0.0, double.infinity)
-                                        : 0.0,
-                                    top: 8,
-                                  ),
-                                  child: ListenableBuilder(
-                                    listenable: Listenable.merge([
-                                      _isCommentComposerExpanded,
-                                      _commentDraftCollapsedLines,
-                                      _commentDraftHasText,
-                                      _showScrollToTopNotifier,
-                                      _isSendingInlineComment,
-                                    ]),
-                                    builder: (context, _) {
-                                      final isExpanded =
-                                          _isCommentComposerExpanded.value;
-                                      final collapsedLines =
-                                          _commentDraftCollapsedLines.value;
-                                      final hasText =
-                                          _commentDraftHasText.value;
-                                      final isSending =
-                                          _isSendingInlineComment.value;
-                                      final canSend = !isSending && hasText;
-                                      final minLines =
-                                          isExpanded ? 6 : collapsedLines;
-                                      final maxLines =
-                                          isExpanded ? 6 : collapsedLines;
-                                      final isCollapsedSingleLine =
-                                          !isExpanded && collapsedLines == 1;
-
-                                      const compactSingleLineVerticalPadding =
-                                          8.0;
-                                      final topPadding = isExpanded
-                                          ? 12.0
-                                          : (isCollapsedSingleLine
-                                              ? compactSingleLineVerticalPadding
-                                              : 8.0);
-                                      final bottomPadding = isExpanded
-                                          ? 8.0
-                                          : (isCollapsedSingleLine
-                                              ? compactSingleLineVerticalPadding
-                                              : 8.0);
-
-                                      return Row(
-                                        crossAxisAlignment:
-                                            isCollapsedSingleLine
-                                                ? CrossAxisAlignment.center
-                                                : CrossAxisAlignment.end,
-                                        children: [
-                                          ClipRect(
-                                            child: AnimatedSize(
-                                              duration: const Duration(
-                                                  milliseconds: 210),
-                                              curve: Curves.easeInOut,
-                                              alignment: Alignment.centerLeft,
-                                              child:
-                                                  ValueListenableBuilder<bool>(
-                                                valueListenable:
-                                                    _showScrollToTopNotifier,
-                                                builder: (context, show, _) {
-                                                  return Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      if (show && !isExpanded)
-                                                        SizedBox(
-                                                          width: 36,
-                                                          height: 36,
-                                                          child:
-                                                              FloatingActionButton
-                                                                  .small(
-                                                            heroTag:
-                                                                'scroll_top',
-                                                            backgroundColor:
-                                                                const Color(
-                                                                    0xFFE09321),
-                                                            elevation: 0,
-                                                            onPressed: () {
-                                                              _scrollController
-                                                                  .animateTo(
-                                                                0,
-                                                                duration:
-                                                                    const Duration(
-                                                                        milliseconds:
-                                                                            300),
-                                                                curve: Curves
-                                                                    .easeOut,
-                                                              );
-                                                            },
-                                                            child: const Icon(
-                                                              Icons
-                                                                  .arrow_upward,
-                                                              size: 18,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      if (show && !isExpanded)
-                                                        const SizedBox(
-                                                            width: 8),
-                                                    ],
-                                                  );
-                                                },
-                                              ),
-                                            ),
-                                          ),
-                                          Expanded(
-                                            child: Stack(
-                                              children: [
-                                                Listener(
-                                                  behavior: HitTestBehavior
-                                                      .translucent,
-                                                  onPointerDown:
-                                                      _handleCommentComposerPointerDown,
-                                                  child: TextField(
-                                                    controller:
-                                                        _commentController,
-                                                    focusNode:
-                                                        _commentFocusNode,
-                                                    style: const TextStyle(
-                                                        color: Colors.white),
-                                                    keyboardType:
-                                                        TextInputType.multiline,
-                                                    textInputAction:
-                                                        TextInputAction.newline,
-                                                    minLines: minLines,
-                                                    maxLines: maxLines,
-                                                    scrollPadding:
-                                                        const EdgeInsets.only(
-                                                            bottom: 8),
-                                                    decoration: InputDecoration(
-                                                      hintText:
-                                                          'Add a comment...',
-                                                      hintStyle:
-                                                          const TextStyle(
-                                                              color: Colors
-                                                                  .white54),
-                                                      contentPadding:
-                                                          EdgeInsets.fromLTRB(
-                                                        12,
-                                                        topPadding,
-                                                        56,
-                                                        bottomPadding,
-                                                      ),
-                                                      filled: true,
-                                                      isDense:
-                                                          isCollapsedSingleLine,
-                                                      fillColor: const Color(
-                                                          0xFF151515),
-                                                      border:
-                                                          OutlineInputBorder(
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(10),
-                                                        borderSide:
-                                                            BorderSide.none,
-                                                      ),
-                                                    ),
-                                                    contextMenuBuilder:
-                                                        BBCodeContextMenu.builder(
-                                                            _commentController),
-                                                  ),
-                                                ),
-                                                if (isCollapsedSingleLine)
-                                                  Positioned.fill(
-                                                    child: Align(
-                                                      alignment:
-                                                          Alignment.centerRight,
-                                                      child: Padding(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .only(right: 4),
-                                                        child:
-                                                            _buildComposerSendButton(
-                                                          canSend: canSend,
-                                                          isSending: isSending,
-                                                          compact: true,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  )
-                                                else
-                                                  Positioned(
-                                                    top: 4,
-                                                    right: 4,
-                                                    child:
-                                                        _buildComposerSendButton(
-                                                      canSend: canSend,
-                                                      isSending: isSending,
-                                                    ),
-                                                  ),
-                                                if (isExpanded &&
-                                                    hasText &&
-                                                    !isSending)
-                                                  Positioned(
-                                                    right: 4,
-                                                    bottom: 4,
-                                                    child: IconButton(
-                                                      icon: const Icon(
-                                                        Icons.clear,
-                                                        color: Colors.white54,
-                                                      ),
-                                                      onPressed: () {
-                                                        _commentController
-                                                            .clear();
-                                                      },
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      );
-                                    },
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
               ),
             ),
           ),
@@ -3942,6 +3512,7 @@ class _OpenPostState extends State<OpenPost>
 
   List<Widget> _buildCommentSlivers(
     TranslatorSettingsProvider translatorSettings,
+    bool collapsibleCommentsEnabled,
   ) {
     if (comments.isEmpty) {
       return const [
@@ -3962,32 +3533,22 @@ class _OpenPostState extends State<OpenPost>
       SliverPadding(
         padding:
             const EdgeInsets.only(top: 8.0, bottom: 0.0, right: 8.0, left: 8.0),
-        sliver: SliverList(
-          delegate: SliverChildBuilderDelegate(
-            (context, index) {
-              final comment = comments[index];
-              final selectionId = _commentSelectionId(comment, index);
-              final previousComment = index > 0 ? comments[index - 1] : null;
-              final nextComment =
-                  index + 1 < comments.length ? comments[index + 1] : null;
-              final previousNestingLevel = previousComment == null
-                  ? 0
-                  : ((100.0 - (previousComment['width'] ?? 100).toDouble()) /
-                          3.0)
-                      .round()
-                      .clamp(0, 4)
-                      .toInt();
-              final nextNestingLevel = nextComment == null
-                  ? 0
-                  : ((100.0 - (nextComment['width'] ?? 100).toDouble()) / 3.0)
-                      .round()
-                      .clamp(0, 4)
-                      .toInt();
-              return CommentWidget(
+        sliver: SliverThreadedComments(
+          comments: comments,
+          collapsible: collapsibleCommentsEnabled,
+          itemBuilder: (context, item) {
+            final index = item.index;
+            final comment = item.comment;
+            final selectionId = _commentSelectionId(comment, index);
+            return CommentWidget(
                 key: ValueKey(comment['commentId'] ?? index),
                 comment: comment,
-                previousNestingLevel: previousNestingLevel,
-                nextNestingLevel: nextNestingLevel,
+                treeLevels: item.treeLevels,
+                collapsed: item.collapsed,
+                onToggleCollapse: item.onToggleCollapse,
+                hasAnyCommentSelection: () => _commentSelectedTexts.isNotEmpty,
+                animationDuration: item.animationDuration,
+                animationCurve: item.animationCurve,
                 onHide: () {
                   final hideLink = comment['hideLink'] as String?;
                   final cId = comment['commentId'] as String?;
@@ -4000,6 +3561,8 @@ class _OpenPostState extends State<OpenPost>
                     Navigator.push(
                       context,
                       MaterialPageRoute(
+                        settings:
+                            const AnalyticsRouteSettings(AppScreens.editComment),
                         builder: (context) => EditCommentScreen(
                           comment: comment,
                           editLink: comment['editLink'],
@@ -4015,6 +3578,9 @@ class _OpenPostState extends State<OpenPost>
                   final result = await Navigator.push<bool>(
                     context,
                     MaterialPageRoute(
+                      settings: const AnalyticsRouteSettings(
+                        AppScreens.replyToComment,
+                      ),
                       builder: (context) => ReplyScreen(
                         comment: {
                           ...comment,
@@ -4056,10 +3622,8 @@ class _OpenPostState extends State<OpenPost>
                   comment,
                   translatorSettings,
                 ),
-              );
-            },
-            childCount: comments.length,
-          ),
+            );
+          },
         ),
       ),
     ];

@@ -1,34 +1,31 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
-import 'package:FANotifier/main.dart';
-import 'package:FANotifier/features/notes/data/notes_refresh_service.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/features/notes/presentation/message_detail_screen.dart';
-import 'package:FANotifier/features/notes/domain/message_model.dart';
-import 'package:FANotifier/features/notes/presentation/new_message.dart';
-import 'package:FANotifier/features/notifications/data/notification_service.dart';
-import 'package:FANotifier/features/notifications/data/fa_activities_polling_service.dart';
-import 'package:FANotifier/features/notes/data/message_storage.dart';
-import 'package:FANotifier/features/notes/data/notes_first_run_preference.dart';
-import 'package:FANotifier/features/notes/data/note_unread_service.dart';
-import 'package:FANotifier/features/notifications/domain/notification_counts.dart';
-import 'package:FANotifier/features/drawer/presentation/drawer_user_controller.dart';
-import 'package:FANotifier/features/notes/data/notesscreen_api_service.dart';
-import 'package:FANotifier/features/notes/presentation/notesscreen_preview_dialog.dart';
-import 'package:FANotifier/features/notes/presentation/notesscreen_inbox.dart';
-import 'package:FANotifier/features/notes/presentation/notesscreen_sent.dart';
-import 'package:FANotifier/features/notes/presentation/trash_screen.dart';
+import 'package:fanotifier/app/navigation/app_navigation.dart';
+import 'package:fanotifier/core/analytics/app_analytics.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/features/notes/presentation/message_detail_screen.dart';
+import 'package:fanotifier/features/notes/domain/message_model.dart';
+import 'package:fanotifier/features/notes/domain/notes_repository.dart';
+import 'package:fanotifier/features/notes/presentation/new_message.dart';
+import 'package:fanotifier/features/drawer/presentation/drawer_user_controller.dart';
+import 'package:fanotifier/features/notes/domain/notes_screen_view_state.dart';
+import 'package:fanotifier/features/notes/presentation/notesscreen_preview_dialog.dart';
+import 'package:fanotifier/features/notes/presentation/notesscreen_inbox.dart';
+import 'package:fanotifier/features/notes/presentation/notesscreen_sent.dart';
+import 'package:fanotifier/features/notes/presentation/notes_screen_controller.dart';
+import 'package:fanotifier/features/notes/presentation/trash_screen.dart';
 
 class NotesScreen extends StatefulWidget {
   final GlobalKey<DrawerUserControllerState> drawerKey;
-  final bool forceRefresh;
+  final NotesRepository Function() repositoryFactory;
 
-  NotesScreen({
-    Key? key,
+  const NotesScreen({
+    super.key,
     required this.drawerKey,
-    this.forceRefresh = false,
-  }) : super(key: key);
+    required this.repositoryFactory,
+  });
 
   @override
   NotesScreenState createState() => NotesScreenState();
@@ -38,95 +35,65 @@ class NotesScreenState extends State<NotesScreen>
     with RouteAware, WidgetsBindingObserver, SingleTickerProviderStateMixin {
   static const Color _accent = Color(0xFFE09321);
 
-  late final NotesApiService _notesApi;
-  final NotesFirstRunPreference _notesFirstRunPreference =
-      NotesFirstRunPreference();
-  late final NoteUnreadService _noteUnreadService = NoteUnreadService();
+  late final NotesScreenController _notesController;
   late final TabController _tabController;
 
   StreamSubscription<void>? _notesRefreshSub;
   bool _isVisibleInHomeStack = false;
+  bool _initialInboxLoadCompleted = false;
   AppLifecycleState? _lastLifecycleState;
-
-  bool isLoadingInbox = true;
-  bool isLoadingMoreInbox = false;
-  String errorInbox = '';
-  List<Message> inboxMessages = [];
-  bool _isFetchingMoreInbox = false;
-  int _currentInboxPage = 1;
-  bool _hasMoreInbox = true;
-  String? _lastInboxTopId;
-
-  bool isLoadingSent = false;
-  bool isLoadingMoreSent = false;
-  String errorSent = '';
-  List<Message> sentMessages = [];
-  bool _isFetchingMoreSent = false;
-  int _currentSentPage = 1;
-  bool _hasMoreSent = true;
-  bool _hasLoadedSent = false;
-  bool _sentNeedsRefresh = true;
 
   bool _isDialogOpen = false;
 
   final ScrollController _inboxScrollController = ScrollController();
   final ScrollController _sentScrollController = ScrollController();
 
-  bool _didFirstRunSkip = false;
-
   bool _isDraggingFromEdge = false;
-
-  bool _selectionMode = false;
-  final Set<String> _selectedIds = {};
   int _prevTabIndex = 0;
+
+  NotesScreenViewState get _notesState => _notesController.state;
+  bool get isLoadingInbox => _notesState.isLoadingInbox;
+  bool get isLoadingMoreInbox => _notesState.isLoadingMoreInbox;
+  String get errorInbox => _notesState.errorInbox;
+  List<Message> get inboxMessages => _notesState.inboxMessages;
+  bool get _hasMoreInbox => _notesState.hasMoreInbox;
+  bool get isLoadingSent => _notesState.isLoadingSent;
+  bool get isLoadingMoreSent => _notesState.isLoadingMoreSent;
+  String get errorSent => _notesState.errorSent;
+  List<Message> get sentMessages => _notesState.sentMessages;
+  bool get _hasLoadedSent => _notesController.hasLoadedSent;
+  bool get _hasMoreSent => _notesState.hasMoreSent;
+  bool get _selectionMode => _notesState.isSelectionMode;
+  Set<String> get _selectedIds => _notesState.selectedIds;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
 
-    _notesApi = NotesApiService();
+    _notesController = NotesScreenController(
+      repository: widget.repositoryFactory(),
+      updateState: (update) => setState(update),
+    );
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(_onTabChanged);
 
-    if (widget.forceRefresh) {
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        _currentInboxPage = 1;
-        _currentSentPage = 1;
-        _hasMoreInbox = true;
-        _hasMoreSent = true;
-        await _fetchInbox(page: 1, clearOld: false);
-        await _refreshSentIfVisibleOrMarkStale();
-      });
-    }
-
-    _checkFirstRunSkip().then((_) {
-      if (!_didFirstRunSkip) {
-        _fetchTwoPagesAndSkip().then((_) {
-          _initInboxAndSent();
-        });
-      } else {
-        _initInboxAndSent();
-      }
-    });
-
-    final notesRefreshService = NotesRefreshService();
-    _notesRefreshSub = notesRefreshService.stream.listen((_) {
+    _notesRefreshSub = _notesController.refreshStream.listen((_) {
+      if (!_initialInboxLoadCompleted) return;
       _refreshFromSignal();
     });
-    if (notesRefreshService.takePendingRefresh()) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _refreshFromSignal();
-      });
-    }
+    _notesController.takePendingRefresh();
+
+    _notesController.initialize().then((_) async {
+      if (!mounted) return;
+      await _initInboxAndSent();
+      _initialInboxLoadCompleted = true;
+    });
   }
 
   void _refreshFromSignal() {
     if (!mounted) return;
-    _currentInboxPage = 1;
-    _currentSentPage = 1;
-    _hasMoreInbox = true;
-    _hasMoreSent = true;
+    _notesController.resetAllPagination();
     _fetchInbox(page: 1, clearOld: false);
     _refreshSentIfVisibleOrMarkStale();
   }
@@ -139,54 +106,29 @@ class NotesScreenState extends State<NotesScreen>
     if (!_tabController.indexIsChanging &&
         _tabController.index != _prevTabIndex) {
       _prevTabIndex = _tabController.index;
-      setState(() {
-        _selectionMode = false;
-        _selectedIds.clear();
-      });
+      _notesController.clearSelection();
+      appAnalytics.logScreen(
+        _tabController.index == 0 ? AppScreens.notesInbox : AppScreens.notesSent,
+      );
     }
   }
 
   Future<void> _refreshSentIfVisibleOrMarkStale() async {
-    _currentSentPage = 1;
-    _hasMoreSent = true;
-    _sentNeedsRefresh = true;
-    if (_tabController.index == 1) {
-      await _ensureSentLoaded(force: true);
-    }
+    await _notesController.refreshSentIfVisibleOrMarkStale(
+      sentVisible: _tabController.index == 1,
+    );
   }
 
   Future<void> _ensureSentLoaded({bool force = false}) async {
-    if (isLoadingSent) return;
-    if (!force && _hasLoadedSent && !_sentNeedsRefresh) return;
-
-    _currentSentPage = 1;
-    _hasMoreSent = true;
-    await _fetchSent(page: 1, clearOld: false);
-
-    if (errorSent.isEmpty) {
-      _hasLoadedSent = true;
-      _sentNeedsRefresh = false;
-    } else {
-      _sentNeedsRefresh = true;
-    }
+    await _notesController.ensureSentLoaded(force: force);
   }
 
   void _enterSelectionModeAndSelect(Message msg) {
-    setState(() {
-      _selectionMode = true;
-      _selectedIds.add(msg.id);
-    });
+    _notesController.enterSelectionModeAndSelect(msg);
   }
 
   void _toggleSelection(Message msg) {
-    setState(() {
-      if (_selectedIds.contains(msg.id)) {
-        _selectedIds.remove(msg.id);
-        if (_selectedIds.isEmpty) _selectionMode = false;
-      } else {
-        _selectedIds.add(msg.id);
-      }
-    });
+    _notesController.toggleSelection(msg);
   }
 
   void _handleTapItem(Message msg) {
@@ -196,6 +138,7 @@ class NotesScreenState extends State<NotesScreen>
       if (_tabController.index == 0) {
         Navigator.of(context)
             .push(MaterialPageRoute(
+          settings: const AnalyticsRouteSettings(AppScreens.noteDetails),
           builder: (_) => MessageDetailScreen(
             messageLink: msg.link,
             folder: 'inbox',
@@ -203,17 +146,13 @@ class NotesScreenState extends State<NotesScreen>
         ))
             .then((result) {
           if (result == 'refresh' || result == 'marked_unread') {
-            _currentInboxPage = 1;
-            _currentSentPage = 1;
-            _hasMoreInbox = true;
-            _hasMoreSent = true;
-            _fetchInbox(page: 1, clearOld: false);
-            _refreshSentIfVisibleOrMarkStale();
+            _refreshAfterMessageMutation();
           }
         });
       } else {
         Navigator.of(context)
             .push(MaterialPageRoute(
+          settings: const AnalyticsRouteSettings(AppScreens.noteDetails),
           builder: (_) => MessageDetailScreen(
             messageLink: msg.link,
             folder: 'sent',
@@ -221,16 +160,17 @@ class NotesScreenState extends State<NotesScreen>
         ))
             .then((result) {
           if (result == 'refresh' || result == 'marked_unread') {
-            _currentInboxPage = 1;
-            _currentSentPage = 1;
-            _hasMoreInbox = true;
-            _hasMoreSent = true;
-            _fetchInbox(page: 1, clearOld: false);
-            _refreshSentIfVisibleOrMarkStale();
+            _refreshAfterMessageMutation();
           }
         });
       }
     }
+  }
+
+  void _refreshAfterMessageMutation() {
+    _notesController.resetAllPagination();
+    _fetchInbox(page: 1, clearOld: false);
+    _refreshSentIfVisibleOrMarkStale();
   }
 
   Future<void> _trashSelected() async {
@@ -238,36 +178,10 @@ class NotesScreenState extends State<NotesScreen>
     final folder = _tabController.index == 0 ? 'inbox' : 'sent';
     final ids = _selectedIds.toList();
     try {
-      await _notesApi.moveNotesToTrash(ids: ids, folder: folder);
+      await _notesController.moveNotesToTrash(ids: ids, folder: folder);
       if (!mounted) return;
-      setState(() {
-        _selectionMode = false;
-        _selectedIds.clear();
-      });
-      if (folder == 'inbox') {
-        _currentInboxPage = 1;
-        _hasMoreInbox = true;
-        await _fetchInbox(
-          page: 1,
-          clearOld: false,
-          suppressNewUnreadNotifications: true,
-        );
-        try {
-          final page2Messages =
-              await _notesApi.fetchNotesPage(folder: 'inbox', page: 2);
-          final unread = page2Messages.where((m) => m.isUnread).toList();
-          if (unread.isNotEmpty) {
-            final unreadIds = unread.map((m) => m.id).toList();
-            await MessageStorage.addShownNoteIds(unreadIds);
-          }
-        } catch (e) {
-          debugPrint('[_trashSelected] Failed to pre-mark page 2: $e');
-        }
-      } else {
-        _currentSentPage = 1;
-        _hasMoreSent = true;
-        await _fetchSent(page: 1, clearOld: false);
-      }
+      _notesController.clearSelection();
+      await _notesController.refreshAfterTrash(folder);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -288,7 +202,7 @@ class NotesScreenState extends State<NotesScreen>
     _inboxScrollController.dispose();
     _sentScrollController.dispose();
     _notesRefreshSub?.cancel();
-    FaActivitiesPollingService().setNotesScreenVisible(false);
+    _notesController.setScreenVisible(false);
     super.dispose();
   }
 
@@ -322,8 +236,7 @@ class NotesScreenState extends State<NotesScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _isDialogOpen || !_isVisibleInHomeStack) return;
       _fetchInboxTwoPagesOnly();
-      _currentSentPage = 1;
-      _hasMoreSent = true;
+      _notesController.resetSentPagination();
       _refreshSentIfVisibleOrMarkStale();
     });
   }
@@ -342,53 +255,23 @@ class NotesScreenState extends State<NotesScreen>
       // Only auto-refetch on resume if Notes is visible (selected).
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _isDialogOpen || !_isVisibleInHomeStack) return;
-        errorInbox = '';
-        errorSent = '';
-        _currentInboxPage = 1;
-        _currentSentPage = 1;
-        _hasMoreInbox = true;
-        _hasMoreSent = true;
-        _fetchInbox(page: 1, clearOld: false);
+        _notesController.clearErrorsWithoutNotification();
+        _notesController.resetAllPagination();
+        _fetchInbox(
+          page: 1,
+          clearOld: false,
+          suppressNewUnreadNotifications: true,
+        );
         _refreshSentIfVisibleOrMarkStale();
       });
     }
   }
 
-  Future<void> _checkFirstRunSkip() async {
-    _didFirstRunSkip = await _notesFirstRunPreference.loadDidFirstRunSkip();
-  }
-
-  Future<void> _setFirstRunSkipDone() async {
-    await _notesFirstRunPreference.setFirstRunSkipDone();
-    _didFirstRunSkip = true;
-  }
-
-  Future<void> _fetchTwoPagesAndSkip() async {
-    try {
-      final combined = <Message>[];
-      final page1 = await _notesApi.fetchNotesPage(folder: 'inbox', page: 1);
-      combined.addAll(page1);
-      final page2 = await _notesApi.fetchNotesPage(folder: 'inbox', page: 2);
-      combined.addAll(page2);
-
-      final unread = combined.where((m) => m.isUnread).toList();
-      if (unread.isNotEmpty) {
-        final unreadIds = unread.map((e) => e.id).toList();
-        await MessageStorage.addShownNoteIds(unreadIds);
-      }
-      final fetchedIds = combined.map((e) => e.id).toList();
-      if (fetchedIds.isNotEmpty) {
-        await MessageStorage.addSeenNoteIds(fetchedIds);
-      }
-      await _setFirstRunSkipDone();
-    } catch (_) {}
-  }
-
-  void _initInboxAndSent() {
+  Future<void> _initInboxAndSent() async {
     _inboxScrollController.addListener(() {
       if (_inboxScrollController.position.pixels ==
               _inboxScrollController.position.maxScrollExtent &&
-          !_isFetchingMoreInbox &&
+          !_notesController.isFetchingMoreInbox &&
           _hasMoreInbox) {
         _loadMoreInbox();
       }
@@ -397,78 +280,17 @@ class NotesScreenState extends State<NotesScreen>
     _sentScrollController.addListener(() {
       if (_sentScrollController.position.pixels ==
               _sentScrollController.position.maxScrollExtent &&
-          !_isFetchingMoreSent &&
+          !_notesController.isFetchingMoreSent &&
           _hasMoreSent) {
         _loadMoreSent();
       }
     });
 
-    _fetchInbox(page: 1);
+    await _fetchInbox(page: 1);
   }
 
   Future<void> _fetchInboxTwoPagesOnly() async {
-    try {
-      final shownIds = await MessageStorage.getShownNoteIds();
-      final seenIds = await MessageStorage.getSeenNoteIds();
-      final page1 =
-          await _notesApi.fetchNotesPageSnapshot(folder: 'inbox', page: 1);
-      final newFetched = <Message>[...page1.messages];
-      if (_shouldFetchInboxPage2(
-        page1: page1,
-        shownNoteIds: shownIds,
-        seenNoteIds: seenIds,
-      )) {
-        newFetched
-            .addAll(await _notesApi.fetchNotesPage(folder: 'inbox', page: 2));
-      }
-      await _handleNewUnreadMessages(newFetched);
-      await _handleNotesPageTopbarCounts(
-        page1.topbarCounts,
-        source: 'notes_screen_two_page_refresh',
-      );
-      final fetchedIds = newFetched.map((m) => m.id).toList();
-      if (fetchedIds.isNotEmpty) {
-        await MessageStorage.addSeenNoteIds(fetchedIds);
-      }
-    } catch (e) {
-      debugPrint('[Foreground fetchInboxTwoPagesOnly] error => $e');
-    }
-  }
-
-  bool _shouldFetchInboxPage2({
-    required NotesPageSnapshot page1,
-    required Set<String> shownNoteIds,
-    required Set<String> seenNoteIds,
-  }) {
-    if (page1.messages.isEmpty) return false;
-
-    final knownIds = <String>{...shownNoteIds, ...seenNoteIds};
-    final allPage1RowsAreBrandNewUnread = page1.messages.every((message) {
-      if (!message.isUnread) return false;
-      if (message.id.trim().isEmpty) return false;
-      return !knownIds.contains(message.id);
-    });
-    if (!allPage1RowsAreBrandNewUnread) return false;
-
-    final topbarNotes = page1.topbarCounts?.notes;
-    if (topbarNotes != null) {
-      final page1UnreadCount = page1.messages.where((m) => m.isUnread).length;
-      if (topbarNotes <= page1UnreadCount) return false;
-    }
-
-    return true;
-  }
-
-  Future<void> _handleNotesPageTopbarCounts(
-    NotificationCounts? counts, {
-    required String source,
-  }) async {
-    if (counts == null) return;
-    await FaActivitiesPollingService().handleExternalCounts(
-      currentCounts: counts,
-      resetTimer: true,
-      source: source,
-    );
+    await _notesController.fetchInboxTwoPagesOnly();
   }
 
   Future<void> _fetchInbox({
@@ -476,225 +298,35 @@ class NotesScreenState extends State<NotesScreen>
     bool clearOld = false,
     bool suppressNewUnreadNotifications = false,
   }) async {
-    if (page == 1) {
-      setState(() {
-        if (clearOld) inboxMessages.clear();
-        isLoadingInbox = true;
-        errorInbox = '';
-        _hasMoreInbox = true;
-      });
-    }
-
-    try {
-      final snapshot =
-          await _notesApi.fetchNotesPageSnapshot(folder: 'inbox', page: page);
-      final newMessages = snapshot.messages;
-
-      if (page == 1) {
-        setState(() {
-          inboxMessages = newMessages;
-        });
-      } else {
-        setState(() {
-          inboxMessages.addAll(newMessages);
-        });
-      }
-
-      setState(() {
-        isLoadingInbox = false;
-      });
-
-      if (newMessages.isEmpty) {
-        setState(() {
-          _hasMoreInbox = false;
-        });
-      }
-
-      if (page == 1 && !suppressNewUnreadNotifications) {
-        await _handleNewUnreadMessages(newMessages);
-        await _handleNotesPageTopbarCounts(
-          snapshot.topbarCounts,
-          source: 'notes_screen_inbox_refresh',
-        );
-      } else {
-        final unread = newMessages.where((m) => m.isUnread).toList();
-        if (unread.isNotEmpty) {
-          final unreadIds = unread.map((m) => m.id).toList();
-          await MessageStorage.addShownNoteIds(unreadIds);
-        }
-        if (page == 1 && newMessages.isNotEmpty) {
-          _lastInboxTopId = newMessages.first.id;
-        }
-      }
-      final fetchedIds = newMessages.map((m) => m.id).toList();
-      if (fetchedIds.isNotEmpty) {
-        await MessageStorage.addSeenNoteIds(fetchedIds);
-      }
-    } catch (e) {
-      setState(() {
-        errorInbox = '$e';
-        isLoadingInbox = false;
-        _hasMoreInbox = false;
-      });
-    }
+    await _notesController.fetchInbox(
+      page: page,
+      clearOld: clearOld,
+      suppressNewUnreadNotifications: suppressNewUnreadNotifications,
+    );
   }
 
   Future<void> _loadMoreInbox() async {
-    _isFetchingMoreInbox = true;
-    setState(() {
-      isLoadingMoreInbox = true;
-      _currentInboxPage++;
-    });
-    await _fetchInbox(page: _currentInboxPage);
-    setState(() {
-      isLoadingMoreInbox = false;
-    });
-    _isFetchingMoreInbox = false;
+    await _notesController.loadMoreInbox();
   }
 
   Future<void> _fetchSent({int page = 1, bool clearOld = false}) async {
-    if (page == 1) {
-      setState(() {
-        if (clearOld) sentMessages.clear();
-        isLoadingSent = true;
-        errorSent = '';
-        _hasMoreSent = true;
-      });
-    }
-
-    try {
-      final newMessages =
-          await _notesApi.fetchNotesPage(folder: 'sent', page: page);
-
-      if (page == 1) {
-        setState(() {
-          sentMessages = newMessages;
-        });
-      } else {
-        setState(() {
-          sentMessages.addAll(newMessages);
-        });
-      }
-
-      setState(() {
-        isLoadingSent = false;
-      });
-      if (page == 1) {
-        _hasLoadedSent = true;
-        _sentNeedsRefresh = false;
-      }
-
-      if (newMessages.isEmpty) {
-        setState(() {
-          _hasMoreSent = false;
-        });
-      }
-    } catch (e) {
-      setState(() {
-        errorSent = '$e';
-        isLoadingSent = false;
-        _hasMoreSent = false;
-      });
-      if (page == 1) {
-        _sentNeedsRefresh = true;
-      }
-    }
+    await _notesController.fetchSent(page: page, clearOld: clearOld);
   }
 
   Future<void> _loadMoreSent() async {
-    _isFetchingMoreSent = true;
-    setState(() {
-      isLoadingMoreSent = true;
-      _currentSentPage++;
-    });
-    await _fetchSent(page: _currentSentPage);
-    setState(() {
-      isLoadingMoreSent = false;
-    });
-    _isFetchingMoreSent = false;
-  }
-
-  Future<int> _handleNewUnreadMessages(List<Message> fetchedInbox) async {
-    try {
-      final previousTopId = _lastInboxTopId;
-      if (fetchedInbox.isNotEmpty) {
-        _lastInboxTopId = fetchedInbox.first.id;
-      }
-
-      final unread = fetchedInbox.where((m) => m.isUnread).toList();
-      if (unread.isEmpty) return 0;
-
-      if (!_didFirstRunSkip) {
-        return 0;
-      }
-
-      final shownIds = await MessageStorage.getShownNoteIds();
-      final unreadNotShown =
-          unread.where((m) => !shownIds.contains(m.id)).toList();
-      if (unreadNotShown.isEmpty) return 0;
-
-      int anchorIndex = -1;
-      if (previousTopId != null) {
-        anchorIndex = fetchedInbox.indexWhere((m) => m.id == previousTopId);
-      }
-
-      final Set<String>? eligibleIds;
-      if (previousTopId == null) {
-        eligibleIds = null;
-      } else {
-        final nextEligibleIds = <String>{};
-        if (anchorIndex > 0) {
-          for (var i = 0; i < anchorIndex; i++) {
-            nextEligibleIds.add(fetchedInbox[i].id);
-          }
-        }
-        eligibleIds = nextEligibleIds;
-      }
-
-      final List<Message> newUnread;
-      if (eligibleIds == null) {
-        newUnread = unreadNotShown;
-      } else if (eligibleIds.isEmpty) {
-        newUnread = <Message>[];
-      } else {
-        final nonNullEligibleIds = eligibleIds;
-        newUnread = unreadNotShown
-            .where((m) => nonNullEligibleIds.contains(m.id))
-            .toList();
-      }
-
-      var shownCount = 0;
-      for (var msg in newUnread) {
-        try {
-          final content = await _notesApi.fetchMessageContent(msg.link);
-          await NotificationService().showNotification(
-            msg.id.hashCode,
-            'New Note from ${msg.sender}',
-            content,
-            'note_${msg.id}',
-            "notes",
-          );
-          shownCount++;
-
-          await _markAsUnreadWithoutRefetch(msg);
-        } catch (_) {}
-      }
-
-      final newIds = unreadNotShown.map((m) => m.id).toList();
-      await MessageStorage.addShownNoteIds(newIds);
-      return shownCount;
-    } catch (_) {
-      return 0;
-    }
+    await _notesController.loadMoreSent();
   }
 
   Future<void> _markAsUnreadWithoutRefetch(Message msg) async {
-    await _noteUnreadService.markAsUnreadWithoutRefetch(msg);
+    await _notesController.markAsUnreadWithoutRefetch(msg);
   }
 
   void _openNewMessage() {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => NewMessageScreen()),
+      MaterialPageRoute(
+        settings: const AnalyticsRouteSettings(AppScreens.newNote),
+        builder: (_) => NewMessageScreen(),
+      ),
     );
   }
 
@@ -728,10 +360,7 @@ class NotesScreenState extends State<NotesScreen>
   }
 
   void exitSelectionMode() {
-    setState(() {
-      _selectionMode = false;
-      _selectedIds.clear();
-    });
+    _notesController.clearSelection();
   }
 
   bool get isInSelectionMode => _selectionMode;
@@ -772,7 +401,7 @@ class NotesScreenState extends State<NotesScreen>
 
     showDialog(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (_) {
         return Dialog(
           insetPadding:
@@ -800,8 +429,7 @@ class NotesScreenState extends State<NotesScreen>
       key: const Key('notes_screen_visibility'),
       onVisibilityChanged: (info) {
         _isVisibleInHomeStack = info.visibleFraction > 0.01;
-        FaActivitiesPollingService()
-            .setNotesScreenVisible(_isVisibleInHomeStack);
+        _notesController.setScreenVisible(_isVisibleInHomeStack);
       },
       child: _buildNotesScaffold(context),
     );
@@ -825,7 +453,11 @@ class NotesScreenState extends State<NotesScreen>
                 InkResponse(
                   onTap: () {
                     Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const TrashScreen()),
+                      MaterialPageRoute(
+                        settings:
+                            const AnalyticsRouteSettings(AppScreens.notesTrash),
+                        builder: (_) => const TrashScreen(),
+                      ),
                     );
                   },
                   radius: 18,
@@ -875,6 +507,9 @@ class NotesScreenState extends State<NotesScreen>
                       } else if (!_selectionMode) {
                         Navigator.of(context).push(
                           MaterialPageRoute(
+                              settings: const AnalyticsRouteSettings(
+                                AppScreens.notesTrash,
+                              ),
                               builder: (_) => const TrashScreen()),
                         );
                       }
@@ -935,19 +570,19 @@ class NotesScreenState extends State<NotesScreen>
                     scrollController: _inboxScrollController,
                     hasMore: _hasMoreInbox,
                     refreshInbox: () async {
-                      _currentInboxPage = 1;
-                      _hasMoreInbox = true;
+                      _notesController.resetInboxPagination();
                       await _fetchInbox(page: 1, clearOld: false);
                     },
                     refreshSent: () async {
-                      _currentSentPage = 1;
-                      _hasMoreSent = true;
+                      _notesController.resetSentPagination();
                       await _refreshSentIfVisibleOrMarkStale();
                     },
                     loadMore: _loadMoreInbox,
                     onOpenMessage: (msg) {
                       Navigator.of(context)
                           .push(MaterialPageRoute(
+                        settings:
+                            const AnalyticsRouteSettings(AppScreens.noteDetails),
                         builder: (_) => MessageDetailScreen(
                           messageLink: msg.link,
                           folder: 'inbox',
@@ -955,12 +590,7 @@ class NotesScreenState extends State<NotesScreen>
                       ))
                           .then((result) {
                         if (result == 'refresh' || result == 'marked_unread') {
-                          _currentInboxPage = 1;
-                          _currentSentPage = 1;
-                          _hasMoreInbox = true;
-                          _hasMoreSent = true;
-                          _fetchInbox(page: 1, clearOld: false);
-                          _refreshSentIfVisibleOrMarkStale();
+                          _refreshAfterMessageMutation();
                         }
                       });
                     },
@@ -971,26 +601,27 @@ class NotesScreenState extends State<NotesScreen>
                     onTapItem: _handleTapItem,
                   ),
                   SentTab(
-                    isLoading: isLoadingSent,
+                    isLoading:
+                        isLoadingSent || (!_hasLoadedSent && errorSent.isEmpty),
                     isLoadingMore: isLoadingMoreSent,
                     errorMessage: errorSent,
                     messages: sentMessages,
                     scrollController: _sentScrollController,
                     hasMore: _hasMoreSent,
                     refreshInbox: () async {
-                      _currentInboxPage = 1;
-                      _hasMoreInbox = true;
+                      _notesController.resetInboxPagination();
                       await _fetchInbox(page: 1, clearOld: false);
                     },
                     refreshSent: () async {
-                      _currentSentPage = 1;
-                      _hasMoreSent = true;
+                      _notesController.resetSentPagination();
                       await _fetchSent(page: 1, clearOld: false);
                     },
                     loadMore: _loadMoreSent,
                     onOpenMessage: (msg) {
                       Navigator.of(context)
                           .push(MaterialPageRoute(
+                        settings:
+                            const AnalyticsRouteSettings(AppScreens.noteDetails),
                         builder: (_) => MessageDetailScreen(
                           messageLink: msg.link,
                           folder: 'sent',
@@ -998,12 +629,7 @@ class NotesScreenState extends State<NotesScreen>
                       ))
                           .then((result) {
                         if (result == 'refresh' || result == 'marked_unread') {
-                          _currentInboxPage = 1;
-                          _currentSentPage = 1;
-                          _hasMoreInbox = true;
-                          _hasMoreSent = true;
-                          _fetchInbox(page: 1, clearOld: false);
-                          _refreshSentIfVisibleOrMarkStale();
+                          _refreshAfterMessageMutation();
                         }
                       });
                     },

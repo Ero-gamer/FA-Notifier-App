@@ -1,27 +1,30 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/features/journals/data/journal_comment_service.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/widgets/confirm_close_dialog.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import 'package:fanotifier/features/journals/domain/openjournal_repository.dart';
+import 'package:fanotifier/shared/utils/bbcode_context_menu.dart';
+import 'package:fanotifier/shared/widgets/confirm_close_dialog.dart';
 
 class AddJournalCommentScreen extends StatefulWidget {
   final String submissionTitle;
   final Function(String) onSendComment;
   final String uniqueNumber; // This is the submissionId
+  final OpenJournalRepository? repository;
 
   const AddJournalCommentScreen({
     required this.submissionTitle,
     required this.onSendComment,
     required this.uniqueNumber,
-    Key? key,
-  }) : super(key: key);
+    this.repository,
+    super.key,
+  });
 
   @override
-  _AddCommentScreenState createState() => _AddCommentScreenState();
+  State<AddJournalCommentScreen> createState() => _AddCommentScreenState();
 }
 
 class _AddCommentScreenState extends State<AddJournalCommentScreen> {
   final TextEditingController _commentController = TextEditingController();
-  final JournalCommentService _commentService = JournalCommentService();
   bool _isSending = false;
 
 
@@ -34,17 +37,16 @@ class _AddCommentScreenState extends State<AddJournalCommentScreen> {
     });
 
     try {
-      bool success = await _commentService.submitComment(
+      final repository =
+          widget.repository ?? context.read<OpenJournalRepository>();
+      bool success = await repository.submitComment(
         message: commentText,
         journalId: widget.uniqueNumber,
       );
 
-
+      if (!mounted) return;
       if (success) {
         widget.onSendComment(commentText);
-        Navigator.pop(context, true);
-
-
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text('Comment posted!'),
@@ -52,8 +54,8 @@ class _AddCommentScreenState extends State<AddJournalCommentScreen> {
             duration: const Duration(seconds: 2),
           ),
         );
+        Navigator.pop(context, true);
       } else {
-
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text('Error posting comment. Please try again.'),
@@ -63,7 +65,7 @@ class _AddCommentScreenState extends State<AddJournalCommentScreen> {
         );
       }
     } catch (e) {
-
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Error: $e'),
@@ -73,6 +75,7 @@ class _AddCommentScreenState extends State<AddJournalCommentScreen> {
       );
     }
 
+    if (!mounted) return;
     setState(() {
       _isSending = false;
     });

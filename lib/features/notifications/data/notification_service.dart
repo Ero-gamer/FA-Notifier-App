@@ -1,48 +1,46 @@
 // lib/services/notification_service.dart
 import 'dart:io';
 import 'dart:ui';
-import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart' hide Priority;
-import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:FANotifier/features/drawer/presentation/drawer_user_controller.dart';
-import 'package:FANotifier/main.dart';
-import 'package:FANotifier/features/notifications/data/NotificationNavigationProvider.dart';
-import 'package:FANotifier/features/notifications/data/activities_notification_state.dart';
-import 'package:FANotifier/features/notes/data/notes_refresh_service.dart';
-import 'package:FANotifier/features/notifications/data/notification_refresh_service.dart';
-import 'package:FANotifier/core/logging/app_logging.dart';
+import 'package:fanotifier/features/notes/data/message_storage.dart';
+import 'package:fanotifier/features/notifications/data/pending_navigation_store.dart';
+import 'package:fanotifier/features/notifications/domain/notification_payloads.dart';
+import 'package:fanotifier/core/logging/app_logging.dart';
+import 'package:fanotifier/core/notifications/domain/local_notification_gateway.dart';
+
+typedef NotificationTapHandler = Future<void> Function(
+  String payload,
+  String source,
+);
+
+Future<void> _markTappedNoteAsShown(String payload) async {
+  final noteId = noteIdFromNotificationPayload(payload);
+  if (noteId == null) return;
+  await MessageStorage.addShownNoteIds(<String>[noteId]);
+}
 
 /// Manages notification channels, shows notifications, and handles taps.
-class NotificationService {
+class NotificationService implements LocalNotificationGateway {
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
   NotificationService._internal();
 
-  final GlobalKey<DrawerUserControllerState> drawerKey =
-      GlobalKey<DrawerUserControllerState>();
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
-  static const List<String> notificationTypes = <String>[
-    'submissions',
-    'watches',
-    'comments',
-    'favorites',
-    'journals',
-    'notes',
-    'activities',
-  ];
-
-  static const MethodChannel _iosChannel = MethodChannel('app.notifications');
   static const String _kNextActivityNotificationId =
       'next_activity_notification_id';
   static const int _kActivityNotificationIdBase = 1500000000;
   static const int _kActivityNotificationIdMax = 1999999999;
   static const int activityNotificationId = _kActivityNotificationIdBase;
+  static const int appUpdateNotificationId = 1400000000;
+  static const String appUpdatePayload = appUpdateNotificationPayload;
+  NotificationTapHandler? _notificationTapHandler;
+  bool _pluginInitialized = false;
+  bool _platformConfigured = false;
 
   Future<int> allocateActivityNotificationId() async {
     final prefs = await SharedPreferences.getInstance();
@@ -64,36 +62,66 @@ class NotificationService {
     return allocatedId;
   }
 
-  Future<void> cancelActivityNotification() {
+  Future<void> cancelActivityNotification({
+    String source = 'unspecified',
+  }) {
+    appLog(
+      '[NOTIFICATION_CANCEL] id=$activityNotificationId '
+      'type=activity source=$source',
+    );
     return flutterLocalNotificationsPlugin.cancel(id: activityNotificationId);
   }
 
-  Future<void> cancelNotification(int id) {
+  Future<void> cancelNotification(
+    int id, {
+    String source = 'unspecified',
+  }) {
+    appLog('[NOTIFICATION_CANCEL] id=$id type=generic source=$source');
     return flutterLocalNotificationsPlugin.cancel(id: id);
   }
 
-  Future<void> cancelDeliveredActivityNotifications() async {
-    List<ActiveNotification> activeNotifications;
-    try {
-      activeNotifications =
-          await flutterLocalNotificationsPlugin.getActiveNotifications();
-    } catch (_) {
-      return;
-    }
-    for (final notification in activeNotifications) {
-      final id = notification.id;
-      final payload = notification.payload ?? '';
-      if (id == null) continue;
-      if (payload == 'activity_fa_activity' ||
-          payload.startsWith('fa_activity_')) {
-        await cancelNotification(id);
-      }
-    }
+  Future<Set<int>> getActiveNotificationIds() async {
+    final notifications =
+        await flutterLocalNotificationsPlugin.getActiveNotifications();
+    return notifications
+        .map((notification) => notification.id)
+        .whereType<int>()
+        .toSet();
   }
 
   Future<void> init({
-    Future<void> Function()? onLaunchPayloadSaved,
+    NotificationTapHandler? onNotificationTap,
   }) async {
+    if (onNotificationTap != null) {
+      _notificationTapHandler = onNotificationTap;
+    }
+    if (_pluginInitialized) return;
+
+    await _initializePlugin(handlesTaps: true);
+    final details =
+        await flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
+    if ((details?.didNotificationLaunchApp ?? false) &&
+        details?.notificationResponse != null) {
+      final payload = details!.notificationResponse!.payload;
+      if (payload != null && payload.isNotEmpty) {
+        await _markTappedNoteAsShown(payload);
+        await const PendingNavigationStore().savePayload(payload);
+      }
+    }
+    _pluginInitialized = true;
+  }
+
+  Future<void> initForBackgroundDisplay() async {
+    if (!Platform.isIOS) {
+      await init();
+      return;
+    }
+    if (_pluginInitialized) return;
+    await _initializePlugin(handlesTaps: false);
+    _pluginInitialized = true;
+  }
+
+  Future<void> _initializePlugin({required bool handlesTaps}) async {
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/fathemednotif');
 
@@ -112,53 +140,21 @@ class NotificationService {
 
     await flutterLocalNotificationsPlugin.initialize(
       settings: initializationSettings,
-      onDidReceiveNotificationResponse: onDidReceiveNotificationResponse,
-      onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
+      onDidReceiveNotificationResponse:
+          handlesTaps ? onDidReceiveNotificationResponse : null,
+      onDidReceiveBackgroundNotificationResponse:
+          handlesTaps ? notificationTapBackground : null,
     );
+  }
 
+  Future<void> configurePlatform() async {
+    if (_platformConfigured) return;
+    await init();
     if (!Platform.isAndroid) {
       await _requestIOSPermissions();
     }
-
     await _createNotificationChannels();
-
-    _iosChannel.setMethodCallHandler((call) async {
-      if (call.method == 'notificationTapped') {
-        final Map<String, dynamic> map =
-            Map<String, dynamic>.from(call.arguments as Map);
-        final String? payload = _extractPayloadFromNative(map);
-        if (payload != null) {
-          await _handleTapPayload(payload, source: 'iosChannel');
-        } else {
-          // Heuristic fallback: route by "type" in userInfo
-          final userInfo =
-              (map['userInfo'] as Map?)?.cast<String, dynamic>() ?? const {};
-          if (userInfo['type'] == 'notes') {
-            await _handleTapPayload('note_native', source: 'iosChannel');
-          } else if (userInfo['type'] == 'activities') {
-            await _handleTapPayload('activity_native', source: 'iosChannel');
-          }
-        }
-      }
-    });
-
-    try {
-      await _iosChannel.invokeMethod('notifications.ready');
-    } catch (_) {}
-
-    final details =
-        await flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
-    if ((details?.didNotificationLaunchApp ?? false) &&
-        details?.notificationResponse != null) {
-      final payload = details!.notificationResponse!.payload;
-      if (payload != null && payload.isNotEmpty) {
-        await ActivitiesNotificationStateStore()
-            .requestAcknowledgeOnNextForegroundFetch();
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('pending_navigation', payload);
-        await onLaunchPayloadSaved?.call();
-      }
-    }
+    _platformConfigured = true;
   }
 
   Future<void> _requestIOSPermissions() async {
@@ -256,89 +252,36 @@ class NotificationService {
     required String source,
   }) async {
     try {
-      await ActivitiesNotificationStateStore()
-          .requestAcknowledgeOnNextForegroundFetch();
+      const pendingNavigationStore = PendingNavigationStore();
+      if (payload == appUpdatePayload) {
+        await pendingNavigationStore.clearPayload();
+        return;
+      }
+
+      await _markTappedNoteAsShown(payload);
       appLog('[NOTIF] Notification tap received (source=$source)');
       kDebugPrint(
         'NOTES REFRESH TRIGGERED_handletappayload (source=$source, payload=$payload)',
       );
 
-      final prefs = await SharedPreferences.getInstance();
-
-      final BuildContext? context = navigatorKey.currentContext;
-      if (context == null) {
-        await prefs.setString('pending_navigation', payload);
-        appLog('[NOTIF] No UI context; saved pending navigation.');
-        kDebugPrint(
-            '[NOTIF] No UI context; saved pending_navigation="$payload"');
+      final handler = _notificationTapHandler;
+      if (handler == null) {
+        await pendingNavigationStore.savePayload(payload);
         return;
       }
-
-      navigatorKey.currentState?.popUntil((r) => r.isFirst);
-
-      await prefs.remove('pending_navigation');
-
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-
-        final ctx = navigatorKey.currentContext;
-        if (ctx == null) {
-          await prefs.setString('pending_navigation', payload);
-          appLog(
-              '[NOTIF] Lost context after frame; re-stashed pending navigation.');
-          return;
-        }
-
-        final navProvider =
-            Provider.of<NotificationNavigationProvider>(ctx, listen: false);
-
-        final bool isNotes = payload.startsWith('note_') ||
-            payload.contains('DrawerIndex.Notes') ||
-            payload == 'note_native';
-
-        navProvider.setTargetIndex(isNotes ? 4 : 3);
-
-        try {
-          if (isNotes) {
-            NotesRefreshService().triggerRefresh();
-            appLog('[NOTIF] Notes refresh triggered.');
-          } else {
-            NotificationRefreshService().triggerRefresh();
-            appLog('[NOTIF] Activities refresh triggered.');
-          }
-        } catch (e) {
-          appLog('[_handleTapPayload] refresh error: $e');
-        }
-
-        await prefs.setString('last_handled_payload', payload);
-      });
-
-      SchedulerBinding.instance.ensureVisualUpdate();
+      await handler(payload, source);
     } catch (e, st) {
       appLog('[_handleTapPayload] error: $e');
       kDebugPrint('[_handleTapPayload] error: $e\n$st');
 
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('pending_navigation', payload);
+      await const PendingNavigationStore().savePayload(payload);
     }
-  }
-
-  String? _extractPayloadFromNative(Map<String, dynamic> native) {
-    if (native['payload'] is String &&
-        (native['payload'] as String).isNotEmpty) {
-      return native['payload'] as String;
-    }
-    final Map<String, dynamic> userInfo =
-        (native['userInfo'] as Map?)?.cast<String, dynamic>() ?? const {};
-    if (userInfo['payload'] is String) return userInfo['payload'] as String;
-    if (userInfo['route'] == '/notes') return 'note_native';
-    if (userInfo['route'] == '/activities') return 'activity_native';
-    return null;
   }
 
   String _capitalize(String s) =>
       s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
+  @override
   Future<void> showNotification(
     int id,
     String title,
@@ -347,9 +290,16 @@ class NotificationService {
     String type, {
     int? badgeNumber,
   }) async {
+    final normalizedTitle = title.trim();
+    final normalizedBody = body.trim();
+    if (normalizedTitle.isEmpty || normalizedBody.isEmpty) {
+      throw ArgumentError('Notification title and body must not be empty');
+    }
     appLog('NotificationService.showNotification type=$type');
     kDebugPrint(
-        'NotificationService.showNotification id=$id title=$title type=$type');
+      'NotificationService.showNotification '
+      'id=$id title=$normalizedTitle type=$type',
+    );
 
     final prefs = await SharedPreferences.getInstance();
     bool soundEnabled = true, vibrationEnabled = true;
@@ -384,8 +334,8 @@ class NotificationService {
       priority: Priority.high,
       icon: icon,
       styleInformation: BigTextStyleInformation(
-        body,
-        contentTitle: title,
+        normalizedBody,
+        contentTitle: normalizedTitle,
       ),
     );
 
@@ -401,8 +351,8 @@ class NotificationService {
 
     await flutterLocalNotificationsPlugin.show(
       id: id,
-      title: title,
-      body: body,
+      title: normalizedTitle,
+      body: normalizedBody,
       notificationDetails: details,
       payload: payload,
     );
@@ -446,10 +396,8 @@ void notificationTapBackground(NotificationResponse response) async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final payload = response.payload ?? '';
-  await ActivitiesNotificationStateStore()
-      .requestAcknowledgeOnNextForegroundFetch();
-  final prefs = await SharedPreferences.getInstance();
-  await prefs.setString('pending_navigation', payload);
+  await _markTappedNoteAsShown(payload);
+  await const PendingNavigationStore().savePayload(payload);
   appLog('[NOTIF_TAP_BG] saved pending notification payload.');
   kDebugPrint('[NOTIF_TAP_BG] saved payload "$payload"');
 }

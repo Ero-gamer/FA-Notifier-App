@@ -1,36 +1,107 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter_html/flutter_html.dart' as html_pkg;
 import 'package:flutter_linkify/flutter_linkify.dart';
-import 'package:FANotifier/features/notes/data/note_message_service.dart';
-import 'package:FANotifier/features/notes/data/notes_refresh_service.dart';
-import 'package:FANotifier/main.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/features/notes/presentation/note_reply_screen.dart';
-import 'package:FANotifier/shared/utils/fa_link_handler.dart';
-import 'package:FANotifier/shared/utils/utils.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/translation/native_translate_launcher.dart';
-import 'package:FANotifier/features/settings/data/translator_settings_provider.dart';
+import 'package:fanotifier/features/notes/domain/note_message_repository.dart';
+import 'package:fanotifier/features/notes/domain/notes_refresh_port.dart';
+import 'package:fanotifier/app/navigation/app_navigation.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/features/notes/presentation/note_reply_screen.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/features/notes/domain/note_image_preview_mode.dart';
+import 'package:fanotifier/features/notes/domain/note_submission_preview_repository.dart';
+import 'package:fanotifier/features/notes/presentation/note_body_with_previews.dart';
+import 'package:fanotifier/features/notes/presentation/note_image_preview_settings_provider.dart';
+import 'package:fanotifier/shared/navigation/fa_link_handler.dart';
+import 'package:fanotifier/shared/utils/utils.dart';
+import 'package:fanotifier/shared/utils/bbcode_context_menu.dart';
+import 'package:fanotifier/shared/translation/native_translate_launcher.dart';
+import 'package:fanotifier/core/preferences/translator_settings_provider.dart';
 import 'package:provider/provider.dart';
+
+const double _messageActionsFadeCeilingAboveButtons = 0.0;
+const double _messageActionsFadeTransitionStart = 0.0;
+const double _messageActionsFadeBlackStop = 1.00;
+const double _messageActionsFadePosition = 0.35;
+const double _messageActionsFadeSmoothness = 1.0;
+const int _messageActionsFadeSteps = 64;
+const double _messageActionsFadeBottomOffset = 18.0;
+const double _messageActionsButtonsBottomOffset = 8.0;
+const double _messageActionsScrollClearance = 96.0;
+
+List<double> get _messageActionsFadeStops => List<double>.generate(
+      _messageActionsFadeSteps + 1,
+      (index) => index / _messageActionsFadeSteps,
+    );
+
+List<Color> get _messageActionsFadeColors => List<Color>.generate(
+      _messageActionsFadeSteps + 1,
+      (index) => Color.fromARGB(
+        (_messageActionsFadeAlpha(index / _messageActionsFadeSteps) * 255)
+            .round(),
+        0,
+        0,
+        0,
+      ),
+    );
+
+double _messageActionsFadeAlpha(double stop) {
+  final transitionStart =
+      _messageActionsFadeTransitionStart.clamp(0.0, 0.99).toDouble();
+  final blackStop = _messageActionsFadeBlackStop
+      .clamp(transitionStart + 0.01, 1.0)
+      .toDouble();
+  if (stop <= transitionStart) return 0.0;
+  if (stop >= blackStop) return 1.0;
+
+  final progress =
+      (stop - transitionStart) / (blackStop - transitionStart);
+  final position =
+      _messageActionsFadePosition.clamp(0.01, 0.99).toDouble();
+  final smoothness =
+      _messageActionsFadeSmoothness.clamp(0.0, 1.0).toDouble();
+  final steepness = 14.0 - (smoothness * 12.0);
+  final shiftedProgress = (progress * (1.0 - position)) /
+      (position + (progress * (1.0 - (2.0 * position))));
+
+  double sigmoid(double value) {
+    return 1.0 /
+        (1.0 + math.exp(-steepness * (value - 0.5)));
+  }
+
+  final minimum = sigmoid(0.0);
+  final maximum = sigmoid(1.0);
+  final normalizedAlpha =
+      ((sigmoid(shiftedProgress) - minimum) / (maximum - minimum))
+      .clamp(0.0, 1.0)
+      .toDouble();
+  final edgeSmoothedAlpha =
+      normalizedAlpha * normalizedAlpha * (3.0 - (2.0 * normalizedAlpha));
+  return (normalizedAlpha +
+          ((edgeSmoothedAlpha - normalizedAlpha) * smoothness))
+      .clamp(0.0, 1.0)
+      .toDouble();
+}
 
 class MessageDetailScreen extends StatefulWidget {
   final String messageLink;
   final String folder;
 
   const MessageDetailScreen({
-    Key? key,
+    super.key,
     required this.messageLink,
     required this.folder,
-  }) : super(key: key);
+  });
 
   @override
-  _MessageDetailScreenState createState() => _MessageDetailScreenState();
+  State<MessageDetailScreen> createState() => _MessageDetailScreenState();
 }
 
 class _MessageDetailScreenState extends State<MessageDetailScreen> {
-  late final NoteMessageService _noteMessageService =
-      NoteMessageService();
+  late final NoteMessageRepository _noteMessageRepository;
+  late final NotesRefreshPort _notesRefreshPort;
 
   bool isLoading = true;
   String errorMessage = '';
@@ -55,22 +126,25 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _noteMessageRepository = context.read<NoteMessageRepositoryFactory>()();
+    _notesRefreshPort = context.read<NotesRefreshPort>();
     _fetchMessageDetails();
   }
 
   @override
   void dispose() {
-    _noteMessageService.close();
+    _noteMessageRepository.close();
     super.dispose();
   }
 
   Future<void> _fetchMessageDetails() async {
     try {
-      final result = await _noteMessageService.fetchMessageDetails(
+      final result = await _noteMessageRepository.fetchMessageDetails(
         messageLink: widget.messageLink,
         folder: widget.folder,
       );
 
+      if (!mounted) return;
       if (result.redirected) {
         setState(() {
           errorMessage = 'Redirected. Possibly authentication issues.';
@@ -106,6 +180,7 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         errorMessage = 'An error occurred: $e';
         isLoading = false;
@@ -117,12 +192,13 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
   Future<void> _markAsUnread() async {
     if (messageId == null) return;
     try {
-      final statusCode = await _noteMessageService.markAsUnread(
+      final statusCode = await _noteMessageRepository.markAsUnread(
         folder: widget.folder,
         messageId: messageId!,
         pageNumber: pageNumber,
       );
 
+      if (!mounted) return;
       if (statusCode == 302 || statusCode == 200) {
         showAppSnackBar(context, 'Message marked as unread');
         _triggerNotesRefreshOnce();
@@ -133,6 +209,7 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         errorMessage = 'An error occurred: $e';
       });
@@ -147,7 +224,7 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
   void _triggerNotesRefreshOnce() {
     if (_didTriggerRefreshOnExit) return;
     _didTriggerRefreshOnExit = true;
-    NotesRefreshService().triggerRefresh();
+    _notesRefreshPort.triggerRefresh();
   }
 
   void _clearSelection() {
@@ -185,6 +262,31 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final imagePreviewSettings =
+        context.watch<NoteImagePreviewSettingsProvider>();
+    final imagePreviewMode = imagePreviewSettings.loaded
+        ? imagePreviewSettings.mode
+        : NoteImagePreviewMode.off;
+    final hasImagePreviewLinks =
+        imagePreviewMode != NoteImagePreviewMode.off &&
+            noteBodyContainsPreviewLinks(
+              messageContentHtml.isNotEmpty
+                  ? messageContentHtml
+                  : messageContent,
+              isHtml: messageContentHtml.isNotEmpty,
+            );
+    final imagePreviewRepository = hasImagePreviewLinks
+        ? context.read<NoteSubmissionPreviewRepository>()
+        : null;
+    final bottomSafeInset = MediaQuery.paddingOf(context).bottom;
+    final messageActionsFadeBottomInset =
+        bottomSafeInset + _messageActionsFadeBottomOffset;
+    final messageActionsButtonsBottomInset =
+        bottomSafeInset + _messageActionsButtonsBottomOffset;
+    final messageActionsContentBottomInset = math.max(
+      messageActionsFadeBottomInset,
+      messageActionsButtonsBottomInset,
+    );
     if (_shouldShowReplySuccess) {
       _shouldShowReplySuccess = false; // Reset immediately
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -223,6 +325,7 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
         },
         child: SafeArea(
           top: false,
+          bottom: false,
           child: Scaffold(
             appBar: AppBar(
               title: Text(subject),
@@ -290,7 +393,11 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
               ),
             )
                 : Padding(
-              padding: const EdgeInsets.all(16.0),
+              padding: const EdgeInsets.only(
+                left: 16.0,
+                top: 16.0,
+                right: 16.0,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -403,15 +510,50 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
                   ),
                   const Divider(height: 20, thickness: 1, color: Colors.white54),
                   Expanded(
-                    child: SingleChildScrollView(
-                      child: Theme(
-                        data: Theme.of(context).copyWith(
-                          textSelectionTheme: TextSelectionThemeData(
-                            selectionColor: Color(0xFFE09321).withValues(alpha: 0.4),
-                            selectionHandleColor: Color(0xFFE09321),
-                          ),
-                        ),
-                        child: messageContentHtml.isNotEmpty
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: SingleChildScrollView(
+                            padding: EdgeInsets.only(
+                              bottom: widget.folder != 'sent'
+                                  ? _messageActionsScrollClearance +
+                                      messageActionsContentBottomInset
+                                  : messageActionsFadeBottomInset,
+                            ),
+                            child: Theme(
+                              data: Theme.of(context).copyWith(
+                                textSelectionTheme: TextSelectionThemeData(
+                                  selectionColor: const Color(0xFFE09321)
+                                      .withValues(alpha: 0.4),
+                                  selectionHandleColor:
+                                      const Color(0xFFE09321),
+                                ),
+                              ),
+                              child: hasImagePreviewLinks
+                                  ? SelectionArea(
+                                      key: _selectableKey,
+                                      onSelectionChanged: (content) {
+                                        _selectedMessageText = content?.plainText
+                                                .replaceAll('\uFFFC', '') ??
+                                            '';
+                                      },
+                                      contextMenuBuilder:
+                                          ReadOnlySelectionContextMenu.builder(
+                                        selectedTextProvider: () =>
+                                            _selectedMessageText,
+                                        includeIosTranslate: true,
+                                      ),
+                                      child: NoteBodyWithPreviews(
+                                        content: messageContentHtml.isNotEmpty
+                                            ? messageContentHtml
+                                            : messageContent,
+                                        isHtml:
+                                            messageContentHtml.isNotEmpty,
+                                        mode: imagePreviewMode,
+                                        repository: imagePreviewRepository!,
+                                      ),
+                                    )
+                            : messageContentHtml.isNotEmpty
                             ? SelectionArea(
                                 key: _selectableKey,
                                 onSelectionChanged: (content) {
@@ -456,13 +598,13 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
                                       textDecoration: TextDecoration.none,
                                     ),
                                   },
-                                  onLinkTap: (url, _, __) {
+                                  onLinkTap: (url, _, _) {
                                     if (url != null) handleFALink(context, url);
                                   },
                                   extensions: [faHtmlImageExtension()],
                                 ),
-                              )
-                            : SelectableLinkify(
+                                        )
+                                      : SelectableLinkify(
                                 key: _selectableKey,
                                 onSelectionChanged:
                                     _updatePlainMessageSelection,
@@ -488,62 +630,153 @@ class _MessageDetailScreenState extends State<MessageDetailScreen> {
                                 ),
                                 selectionControls: MaterialTextSelectionControls(),
                               ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      if (widget.folder != 'sent')
-                        OutlinedButton(
-                          onPressed: _markAsUnread,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFE09321),
-                            side: const BorderSide(
-                              color: Color(0xFFE09321),
                             ),
                           ),
-                          child: const Text('Mark Unread'),
                         ),
-                      if (widget.folder != 'sent') const SizedBox(width: 8),
-
-
-                      if (widget.folder != 'sent')
-                        ElevatedButton(
-                          onPressed: () {
-                            final replyToUsername = widget.folder == 'sent'
-                                ? recipientUsername
-                                : senderUsername;
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => NoteReplyScreen(
-                                  subject: subject,
-                                  originalContent: messageContent,
-                                  originalContentHtml: messageContentHtml.isNotEmpty ? messageContentHtml : null,
-                                  username: replyToUsername.isNotEmpty ? replyToUsername : senderUsername,
-                                  messageId: messageId ?? '',
-                                  messageLink: widget.messageLink,
-                                ),
-                              ),
-                            ).then((result) {
-                              if (result == true) {
-                                rootMessengerKey.currentState?.showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Reply sent successfully!'),
-                                    backgroundColor: Colors.green,
+                        if (widget.folder != 'sent')
+                          Align(
+                            alignment: Alignment.bottomCenter,
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Stack(
+                                alignment: Alignment.bottomCenter,
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: LayoutBuilder(
+                                        builder: (context, constraints) {
+                                          final totalHeight =
+                                              constraints.maxHeight;
+                                          final fadeHeight = math.max(
+                                            0.0,
+                                            totalHeight -
+                                                messageActionsFadeBottomInset,
+                                          );
+                                          final fadeEnd = totalHeight <= 0
+                                              ? 1.0
+                                              : (fadeHeight / totalHeight)
+                                                  .clamp(0.0, 1.0)
+                                                  .toDouble();
+                                          return DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: [
+                                                  ..._messageActionsFadeColors,
+                                                  Colors.black,
+                                                ],
+                                                stops: [
+                                                  ..._messageActionsFadeStops
+                                                      .map(
+                                                    (stop) => stop * fadeEnd,
+                                                  ),
+                                                  1.0,
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
                                   ),
-                                );
-                              }
-                            });
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFFE09321),
+                                  Padding(
+                                    padding: EdgeInsets.only(
+                                      top: _messageActionsFadeCeilingAboveButtons,
+                                      bottom: messageActionsFadeBottomInset,
+                                    ),
+                                    child: Transform.translate(
+                                      offset: const Offset(
+                                        0,
+                                        _messageActionsFadeBottomOffset -
+                                            _messageActionsButtonsBottomOffset,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          OutlinedButton(
+                                            onPressed: _markAsUnread,
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor:
+                                                  const Color(0xFFE09321),
+                                              side: const BorderSide(
+                                                color: Color(0xFFE09321),
+                                              ),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize.padded,
+                                            ),
+                                            child: const Text('Mark Unread'),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          ElevatedButton(
+                                            onPressed: () {
+                                              final replyToUsername =
+                                                  widget.folder == 'sent'
+                                                      ? recipientUsername
+                                                      : senderUsername;
+                                              Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  settings:
+                                                      const AnalyticsRouteSettings(
+                                                    AppScreens.noteReply,
+                                                  ),
+                                                  builder: (context) =>
+                                                      NoteReplyScreen(
+                                                    subject: subject,
+                                                    originalContent:
+                                                        messageContent,
+                                                    originalContentHtml:
+                                                        messageContentHtml
+                                                                .isNotEmpty
+                                                            ? messageContentHtml
+                                                            : null,
+                                                    username: replyToUsername
+                                                            .isNotEmpty
+                                                        ? replyToUsername
+                                                        : senderUsername,
+                                                    messageId: messageId ?? '',
+                                                    messageLink:
+                                                        widget.messageLink,
+                                                    imagePreviewMode:
+                                                        imagePreviewMode,
+                                                  ),
+                                                ),
+                                              ).then((result) {
+                                                if (result == true) {
+                                                  rootMessengerKey.currentState
+                                                      ?.showSnackBar(
+                                                    const SnackBar(
+                                                      content: Text(
+                                                        'Reply sent successfully!',
+                                                      ),
+                                                      backgroundColor:
+                                                          Colors.green,
+                                                    ),
+                                                  );
+                                                }
+                                              });
+                                            },
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor:
+                                                  const Color(0xFFE09321),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize.padded,
+                                            ),
+                                            child: const Text('Reply'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                          child: const Text('Reply'),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),

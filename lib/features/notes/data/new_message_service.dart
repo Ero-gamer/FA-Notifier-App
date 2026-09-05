@@ -3,12 +3,15 @@ import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import 'package:FANotifier/features/notes/data/note_form_parser.dart';
-import 'package:FANotifier/features/notes/domain/new_message_send_result.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/features/notes/data/note_form_parser.dart';
+import 'package:fanotifier/features/notes/domain/new_message_repository.dart';
+import 'package:fanotifier/features/notes/domain/new_message_send_result.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/network/fa_request_coordinator.dart';
+import 'package:fanotifier/shared/fa/fa_system_message_parser.dart';
 
-class NewMessageService {
+class NewMessageService implements NewMessageRepository {
   NewMessageService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ??
@@ -41,6 +44,7 @@ class NewMessageService {
     }
   }
 
+  @override
   Future<NewMessageSendResult> sendMessage({
     required String recipient,
     required String subject,
@@ -73,10 +77,14 @@ class NewMessageService {
 
       final encodedFormData = Uri(queryParameters: formData).query;
 
+      await FaRequestCoordinator.instance.waitForTurn(
+        label: 'POST https://www.furaffinity.net/msg/send/',
+      );
       final response = await _dio.post(
         'https://www.furaffinity.net/msg/send/',
         data: encodedFormData,
         options: Options(
+          responseType: ResponseType.plain,
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Origin': 'https://www.furaffinity.net',
@@ -90,10 +98,30 @@ class NewMessageService {
         ),
       );
 
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: response.statusCode,
+        responseBody: response.statusCode == 403 ? response.data : null,
+      );
+
       if (response.statusCode == 302) {
         return const NewMessageSendResult(
           success: true,
           message: 'Message sent successfully!',
+        );
+      }
+
+      final faMessage = parseFaSystemMessage(response.data);
+      if (faMessage != null) {
+        if (faMessage.isMaintenanceOrUnavailable) {
+          FaRequestCoordinator.instance.recordMaintenanceOrUnavailable(
+            message: faMessage.message,
+            retryAfter: faMessage.retryAfter,
+          );
+        }
+        return NewMessageSendResult(
+          success: false,
+          message: faMessage.message,
+          retryAfterSeconds: faMessage.retryAfter?.inSeconds,
         );
       }
 
@@ -118,7 +146,7 @@ class NewMessageService {
     _dio.options.headers['Accept-Language'] = 'en-US,en;q=0.9,ru;q=0.8';
     _dio.options.followRedirects = false;
     _dio.options.validateStatus = (status) {
-      return status != null && (status >= 200 && status < 400);
+      return status != null && status >= 200 && status < 600;
     };
     await _loadCookies();
     _initialized = true;
@@ -166,9 +194,13 @@ class NewMessageService {
       throw Exception('Authentication cookies not found. Please log in again.');
     }
 
+    await FaRequestCoordinator.instance.waitForTurn(
+      label: 'GET https://www.furaffinity.net/msg/pms/',
+    );
     final response = await _dio.get(
       'https://www.furaffinity.net/msg/pms/',
       options: Options(
+        responseType: ResponseType.plain,
         headers: {
           'Referer': 'https://www.furaffinity.net/msg/pms/',
           'Cookie': await FaCookieHelper.appendCfClearanceToCookieHeader(
@@ -179,6 +211,10 @@ class NewMessageService {
     );
 
     if (response.statusCode == 302) throw Exception('Authentication required');
+    FaRequestCoordinator.instance.recordHttpStatus(
+      statusCode: response.statusCode,
+      responseBody: response.statusCode == 403 ? response.data : null,
+    );
 
     return parseNewMessageKey(response.data);
   }

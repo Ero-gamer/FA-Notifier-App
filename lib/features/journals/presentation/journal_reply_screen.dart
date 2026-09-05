@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter_html/flutter_html.dart' as html;
+import 'package:provider/provider.dart';
 
-import 'package:FANotifier/features/journals/data/journal_comment_service.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/widgets/confirm_close_dialog.dart';
+import 'package:fanotifier/features/journals/domain/openjournal_repository.dart';
+import 'package:fanotifier/shared/utils/bbcode_context_menu.dart';
+import 'package:fanotifier/shared/widgets/confirm_close_dialog.dart';
 
 class JournalReplyScreen extends StatefulWidget {
   final String submissionId; // Journal ID
@@ -19,6 +20,7 @@ class JournalReplyScreen extends StatefulWidget {
   final String? commentHtml;
 
   final Function(String) onSendReply;
+  final OpenJournalRepository? repository;
 
   const JournalReplyScreen({
     required this.submissionId,
@@ -26,18 +28,18 @@ class JournalReplyScreen extends StatefulWidget {
     required this.username,
     required this.profileImage,
     required this.onSendReply,
+    this.repository,
     this.commentText,
     this.commentHtml,
-    Key? key,
-  }) : super(key: key);
+    super.key,
+  });
 
   @override
-  _JournalReplyScreenState createState() => _JournalReplyScreenState();
+  State<JournalReplyScreen> createState() => _JournalReplyScreenState();
 }
 
 class _JournalReplyScreenState extends State<JournalReplyScreen> {
   final TextEditingController _replyController = TextEditingController();
-  final JournalCommentService _commentService = JournalCommentService();
 
   bool _isSending = false;
   String _selectedCommentText = '';
@@ -79,12 +81,15 @@ class _JournalReplyScreenState extends State<JournalReplyScreen> {
     setState(() => _isSending = true);
 
     try {
-      final success = await _commentService.submitReplyToComment(
+      final repository =
+          widget.repository ?? context.read<OpenJournalRepository>();
+      final success = await repository.submitReplyToComment(
         message: replyText,
         journalId: widget.submissionId,
         commentId: widget.commentId,
       );
 
+      if (!mounted) return;
       if (success) {
         widget.onSendReply(replyText);
         _replyController.clear();
@@ -93,9 +98,10 @@ class _JournalReplyScreenState extends State<JournalReplyScreen> {
         _showError('Failed to post reply.');
       }
     } catch (e) {
+      if (!mounted) return;
       _showError(e.toString());
     } finally {
-      setState(() => _isSending = false);
+      if (mounted) setState(() => _isSending = false);
     }
   }
 
@@ -169,7 +175,7 @@ class _JournalReplyScreenState extends State<JournalReplyScreen> {
                         fit: BoxFit.cover,
                       );
                     },
-                    errorBuilder: (_, __, ___) => Image.asset(
+                    errorBuilder: (_, _, _) => Image.asset(
                       'assets/images/defaultpic.gif',
                       width: 36,
                       height: 36,

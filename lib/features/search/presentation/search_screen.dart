@@ -1,9 +1,10 @@
 
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:FANotifier/features/search/presentation/fasearchimage.dart';
-import 'package:FANotifier/features/search/presentation/search_filters_screen.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/features/search/presentation/fasearchimage.dart';
+import 'package:fanotifier/features/search/presentation/search_filters_screen.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
 
 class SearchScreen extends StatefulWidget {
   final Map<String, String> searchFilters;
@@ -14,8 +15,8 @@ class SearchScreen extends StatefulWidget {
     required this.searchFilters,
     required this.sfwEnabled,
     required this.onFilterUpdated,
-    Key? key,
-  }) : super(key: key);
+    super.key,
+  });
 
   @override
   SearchScreenState createState() => SearchScreenState();
@@ -122,64 +123,11 @@ class SearchScreenState extends State<SearchScreen> {
                     await Navigator.push<Map<String, String>>(
                   context,
                   MaterialPageRoute(
+                    settings:
+                        const AnalyticsRouteSettings(AppScreens.searchFilters),
                     builder: (context) => SearchFiltersScreen(
                       selectedSearchFilters: widget.searchFilters,
                       sfwEnabled: widget.sfwEnabled,
-                      searchFilterOptions: {
-                        'order-by': [
-                          {'label': 'Relevancy', 'value': 'relevancy'},
-                          {'label': 'Date', 'value': 'date'},
-                          {'label': 'Popularity', 'value': 'popularity'},
-                        ],
-                        'order-direction': [
-                          {'label': 'Descending', 'value': 'desc'},
-                          {'label': 'Ascending', 'value': 'asc'},
-                        ],
-                        'range': [
-                          {'label': '1 Day', 'value': '1day'},
-                          {'label': '3 Days', 'value': '3days'},
-                          {'label': '7 Days', 'value': '7days'},
-                          {'label': '30 Days', 'value': '30days'},
-                          {'label': '90 Days', 'value': '90days'},
-                          {'label': '1 Year', 'value': '1year'},
-                          {'label': '3 Years', 'value': '3years'},
-                          {'label': '5 Years', 'value': '5years'},
-                          {'label': 'All Time', 'value': 'all'},
-                          {'label': 'Manual', 'value': 'manual'},
-                        ],
-                        'mode': [
-                          {'label': 'All', 'value': 'all'},
-                          {'label': 'Any', 'value': 'any'},
-                          {'label': 'Extended', 'value': 'extended'},
-                        ],
-                        'rating-general': [
-                          {'label': 'General', 'value': '1'},
-                        ],
-                        'rating-mature': [
-                          {'label': 'Mature', 'value': '1'},
-                        ],
-                        'rating-adult': [
-                          {'label': 'Adult', 'value': '1'},
-                        ],
-                        'type-art': [
-                          {'label': 'Art', 'value': '1'},
-                        ],
-                        'type-music': [
-                          {'label': 'Music', 'value': '1'},
-                        ],
-                        'type-flash': [
-                          {'label': 'Flash', 'value': '1'},
-                        ],
-                        'type-story': [
-                          {'label': 'Story', 'value': '1'},
-                        ],
-                        'type-photo': [
-                          {'label': 'Photo', 'value': '1'},
-                        ],
-                        'type-poetry': [
-                          {'label': 'Poetry', 'value': '1'},
-                        ],
-                      },
                     ),
                   ),
                 );

@@ -1,10 +1,9 @@
-import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import 'package:FANotifier/features/profile/domain/user_link.dart';
-import 'package:FANotifier/features/settings/data/watchlist_user_parser.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/shared/fa/domain/user_link.dart';
+import 'package:fanotifier/features/settings/data/watchlist_user_parser.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
 
 typedef WatchlistRetryCallback = void Function(String message);
 
@@ -48,7 +47,7 @@ Future<List<UserLink>?> fetchWatchlistUsersPage({
     }
 
     try {
-      final response = await http.get(
+      final response = await FAHttp.get(
         Uri.parse(
           buildWatchlistPageUrl(
             title: title,

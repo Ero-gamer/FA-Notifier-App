@@ -1,61 +1,59 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
-import 'package:intl/intl.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/features/journals/data/journal_action_service.dart';
-import 'package:FANotifier/features/journals/data/journal_comment_service.dart';
-import 'package:FANotifier/features/journals/data/journal_link_parser.dart';
-import 'package:FANotifier/features/journals/presentation/create_journal.dart';
-import 'package:FANotifier/features/journals/presentation/editjournalcommentscreen.dart';
-import 'package:FANotifier/features/journals/presentation/journal_reply_screen.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_screen.dart';
-import 'package:FANotifier/features/journals/presentation/openjournal_comments.dart';
-import 'package:FANotifier/features/journals/domain/journal_not_found_exception.dart';
-import 'package:FANotifier/features/journals/domain/journal_publication_time_parser.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/features/journals/domain/openjournal_repository.dart';
+import 'package:fanotifier/features/journals/presentation/create_journal.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/features/journals/presentation/editjournalcommentscreen.dart';
+import 'package:fanotifier/features/journals/presentation/journal_reply_screen.dart';
+import 'package:fanotifier/features/journals/presentation/openjournal_controller.dart';
+import 'package:fanotifier/features/comments/presentation/inline_comment_composer.dart';
+import 'package:fanotifier/features/comments/presentation/threaded_comments.dart';
+import 'package:fanotifier/features/comments/presentation/comment_settings_provider.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_screen.dart';
+import 'package:fanotifier/features/journals/presentation/openjournal_comments.dart';
+import 'package:fanotifier/features/journals/domain/journal_deletion_result.dart';
+import 'package:fanotifier/features/journals/domain/journal_load_failure.dart';
 import 'package:flutter_html/flutter_html.dart' as html_pkg;
-import 'package:FANotifier/shared/utils/fa_link_handler.dart';
-import 'package:FANotifier/shared/utils/utils.dart';
-import 'package:FANotifier/features/journals/data/openjournal_api_service.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/widgets/confirm_close_dialog.dart';
-import 'package:FANotifier/features/settings/data/translator_settings_provider.dart';
-import 'package:FANotifier/shared/translation/ios_scroll_recovery.dart';
-import 'package:FANotifier/shared/translation/native_translate_launcher.dart';
-import 'package:FANotifier/shared/translation/translation_service.dart';
-import 'package:FANotifier/main.dart';
+import 'package:fanotifier/shared/navigation/fa_link_handler.dart';
+import 'package:fanotifier/shared/utils/utils.dart';
+import 'package:fanotifier/shared/utils/comment_composer_lines.dart';
+import 'package:fanotifier/shared/widgets/confirm_close_dialog.dart';
+import 'package:fanotifier/core/preferences/translator_settings_provider.dart';
+import 'package:fanotifier/shared/translation/ios_scroll_recovery.dart';
+import 'package:fanotifier/shared/translation/native_translate_launcher.dart';
+import 'package:fanotifier/shared/translation/translation_service.dart';
+import 'package:fanotifier/shared/translation/translation_source_text_builder.dart';
+import 'package:fanotifier/shared/platform/fa_share_service.dart';
+import 'package:fanotifier/app/navigation/app_navigation.dart';
 import 'package:provider/provider.dart';
+
+import '../../../shared/utils/bbcode_context_menu.dart';
 
 class OpenJournal extends StatefulWidget {
   final String uniqueNumber;
   final VoidCallback? onJournalMutated;
+  final OpenJournalRepository? repository;
 
   const OpenJournal({
     required this.uniqueNumber,
     this.onJournalMutated,
-    Key? key,
-  }) : super(key: key);
+    this.repository,
+    super.key,
+  });
 
   @override
-  _OpenJournalState createState() => _OpenJournalState();
+  State<OpenJournal> createState() => _OpenJournalState();
 }
 
 class _OpenJournalState extends State<OpenJournal>
     with RouteAware, WidgetsBindingObserver {
-  String? profileImageUrl;
-  String? username;
-  String? submissionTitle;
-  String? submissionDescription;
-  DateTime? publicationTime;
-  String? publicationTimeRaw;
-  int commentsCount = 0;
-  List<Map<String, dynamic>> comments = [];
-  late final OpenJournalApiService _api;
-  late final JournalActionService _journalActionService;
-  late final JournalCommentService _journalCommentService;
+  late final OpenJournalController _controller;
   final TranslationService _translationService = TranslationService.instance;
+  final TranslationSourceTextBuilder _translationSourceTextBuilder =
+      TranslationSourceTextBuilder(TranslationService.instance);
   final TextEditingController _commentController = TextEditingController();
   final FocusNode _commentFocusNode = FocusNode();
   bool _commentComposerFocusRequestedByUser = false;
@@ -70,52 +68,27 @@ class _OpenJournalState extends State<OpenJournal>
   final ValueNotifier<bool> _commentDraftHasText = ValueNotifier<bool>(false);
   final ValueNotifier<int> _commentDraftCollapsedLines = ValueNotifier<int>(1);
 
-  String? authorDisplayName;
-  String? authorUserName;
-  String? authorSymbol;
-  String? authorUserTitle;
-  bool isJournalClassic = false;
+  String? get profileImageUrl => _controller.profileImageUrl;
+  String? get submissionTitle => _controller.submissionTitle;
+  String? get submissionDescription => _controller.submissionDescription;
+  int get commentsCount => _controller.commentsCount;
+  List<Map<String, dynamic>> get comments => _controller.comments;
+  String? get authorDisplayName => _controller.authorDisplayName;
+  String? get authorUserName => _controller.authorUserName;
+  String? get authorSymbol => _controller.authorSymbol;
+  String? get authorUserTitle => _controller.authorUserTitle;
+  bool get isJournalClassic => _controller.isJournalClassic;
+  String? get fullViewImageUrl => _controller.fullViewImageUrl;
+  String? get fileLink => _controller.fileLink;
+  bool get isLoading => _controller.isLoading;
+  bool get isOwner => _controller.isOwner;
+  String? get category => _controller.category;
+  String? get type => _controller.type;
+  String? get species => _controller.species;
+  String? get gender => _controller.gender;
+  List<String> get keywords => _controller.keywords;
 
-  // User timezone and DST settings
-  String? userTimezoneIanaName;
-  bool isDstCorrectionApplied = false;
-
-  // Watch/unwatch links
-  String? watchLink;
-  String? unwatchLink;
-  bool isWatching = false;
-
-  // Favorite links
-  String? favoriteLink;
-  String? unfavoriteLink;
-  bool isFavorited = false;
-
-  // Block/unblock links
-  String? blockLink;
-  String? unblockLink;
-  bool isBlocked = false;
-
-  // Media links
-  String? fullViewImageUrl;
-  String? fileLink;
-
-  // Loading state and owner flag
-  bool isLoading = true;
-  bool isOwner = false;
-  String? deleteLink;
   bool _isDeleting = false;
-  bool _deleteLinkMatchesCurrentId(String link) {
-    return isDeleteJournalLinkForId(link, widget.uniqueNumber);
-  }
-
-  // Additional post info
-  String? category;
-  String? type;
-  String? species;
-  String? gender;
-  String? size;
-  String? fileSize;
-  List<String> keywords = [];
 
   final ScrollController _scrollController = ScrollController();
   final GlobalKey<SelectionAreaState> _titleSelectionKey = GlobalKey();
@@ -142,9 +115,11 @@ class _OpenJournalState extends State<OpenJournal>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateKeyboardInset();
     });
-    _api = OpenJournalApiService();
-    _journalActionService = const JournalActionService();
-    _journalCommentService = JournalCommentService();
+    _controller = OpenJournalController(
+      journalId: widget.uniqueNumber,
+      repository: widget.repository ?? context.read<OpenJournalRepository>(),
+    );
+    _controller.addListener(_handleControllerChanged);
     IosScrollRecovery.addListener(_handleIosScrollRecovery);
     // Only fetch the journal itself on open.
     // Extra "helper" fetches (user-page links, delete key) are done *on-demand*
@@ -178,7 +153,15 @@ class _OpenJournalState extends State<OpenJournal>
     _isCommentComposerExpanded.dispose();
     _commentDraftHasText.dispose();
     _commentDraftCollapsedLines.dispose();
+    _controller.removeListener(_handleControllerChanged);
+    _controller.dispose();
     super.dispose();
+  }
+
+  void _handleControllerChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _handleIosScrollRecovery() {
@@ -246,50 +229,29 @@ class _OpenJournalState extends State<OpenJournal>
     _commentSelectedTexts[selectionId] = text;
   }
 
-  String _journalTranslationSourceText() {
-    final description = submissionDescription == null
-        ? ''
-        : _translationService.plainTextFromHtml(submissionDescription!);
-    return '${submissionTitle ?? ''}\n$description'.trim();
-  }
-
-  bool _shouldOfferJournalTranslation(
-    TranslatorSettingsProvider settings, {
-    VoidCallback? onLanguageDetectionUpdated,
-  }) {
-    return _translationService.shouldOfferTranslation(
-      _journalTranslationSourceText(),
-      settings,
-      onLanguageDetectionUpdated: onLanguageDetectionUpdated,
-    );
-  }
-
   bool _shouldOfferCommentTranslation(
     Map<String, dynamic> comment,
     TranslatorSettingsProvider settings, {
     VoidCallback? onLanguageDetectionUpdated,
   }) {
-    if (comment['deleted'] == true) return false;
+    if (!_translationSourceTextBuilder.isCommentAvailable(comment)) {
+      return false;
+    }
     return _translationService.shouldOfferTranslation(
-      _commentTranslationSourceText(comment),
+      _translationSourceTextBuilder.comment(comment),
       settings,
       onLanguageDetectionUpdated: onLanguageDetectionUpdated,
     );
-  }
-
-  String _commentTranslationSourceText(Map<String, dynamic> comment) {
-    final commentHtml = comment['commentHtml'] as String?;
-    if (commentHtml != null && commentHtml.trim().isNotEmpty) {
-      return _translationService.plainTextFromHtml(commentHtml);
-    }
-    return comment['text']?.toString() ?? '';
   }
 
   Future<void> _openJournalTranslation(
     TranslatorSettingsProvider settings,
   ) async {
     await NativeTranslateLauncher.open(
-      _journalTranslationSourceText(),
+      _translationSourceTextBuilder.content(
+        title: submissionTitle,
+        descriptionHtml: submissionDescription,
+      ),
       targetLanguageCode: settings.targetLanguageCode,
     );
   }
@@ -299,7 +261,7 @@ class _OpenJournalState extends State<OpenJournal>
     TranslatorSettingsProvider settings,
   ) async {
     await NativeTranslateLauncher.open(
-      _commentTranslationSourceText(comment),
+      _translationSourceTextBuilder.comment(comment),
       targetLanguageCode: settings.targetLanguageCode,
     );
   }
@@ -383,117 +345,39 @@ class _OpenJournalState extends State<OpenJournal>
 
       final keyboardJustClosed = previousInset > 0 && inset <= 0.5;
       if (keyboardJustClosed && _commentFocusNode.hasFocus) {
-        _commentFocusNode.unfocus();
+        _dismissCommentComposerFocus();
       }
     }
   }
 
-  /// Helper for full submission description HTML.
-  String _getFullLinkFromFetchedHtml(String truncatedUrl,
-      {String? htmlSource}) {
-    final String? source = htmlSource ?? submissionDescription;
-    if (source == null) return truncatedUrl;
-    return findFullShortenedJournalLink(source, truncatedUrl) ?? truncatedUrl;
-  }
-
   Future<void> _fetchPostDetailsNew() async {
     try {
-      final result = await _api.fetchJournal(widget.uniqueNumber);
-      try {
-        final String titleLower = (result.title ?? '').toLowerCase();
-        final String descLower =
-            (result.submissionDescription ?? '').toLowerCase();
-        final String rawLower = (result.dateTimeRaw ?? '').toLowerCase();
+      final loadResult = await _controller.load();
 
-        final bool looksLikeSystemError = titleLower.contains('system error') ||
-            descLower.contains('not in our database') ||
-            descLower.contains('this submission does not exist') ||
-            titleLower.contains('not in our database') ||
-            rawLower.contains('not in our database');
+      if (loadResult.isUnavailable) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('This journal does not exist or has been deleted'),
+              backgroundColor: Colors.red,
+              duration: Duration(seconds: 3),
+            ),
+          );
 
-        if (looksLikeSystemError) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
+          Future.delayed(const Duration(milliseconds: 400), () {
             if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content:
-                    Text('This journal does not exist or has been deleted'),
-                backgroundColor: Colors.red,
-                duration: Duration(seconds: 3),
-              ),
-            );
-
-            Future.delayed(const Duration(milliseconds: 400), () {
-              if (!mounted) return;
-              Navigator.of(context).pop();
-            });
+            Navigator.of(context).pop();
           });
-          return;
-        }
-      } catch (e) {
-        debugPrint('Error while checking for system-error markers: $e');
-      }
-      setState(() {
-        isJournalClassic = result.isJournalClassic;
-        isOwner = result.ownerEditLink != null;
-        profileImageUrl = result.profileImageUrl;
-        authorDisplayName = result.displayName;
-        authorUserName = result.authorSlug;
-        authorSymbol = result.symbol;
-        authorUserTitle = result.userTitle;
-        submissionDescription = result.submissionDescription;
-        submissionTitle = result.title;
-        publicationTime = result.dateTime;
-        publicationTimeRaw = result.dateTimeRaw;
-        commentsCount = result.commentsCount;
-        favoriteLink = result.favoriteLink;
-        unfavoriteLink = result.unfavoriteLink;
-        isFavorited = result.isFavorited;
-        watchLink = result.watchLink;
-        unwatchLink = result.unwatchLink;
-        isWatching = result.isWatching;
-        blockLink = result.blockLink;
-        unblockLink = result.unblockLink;
-        isBlocked = result.isBlocked;
-        category = result.category;
-        type = result.type;
-        species = result.species;
-        gender = result.gender;
-        keywords = result.keywords;
-        fullViewImageUrl = result.fullViewImageUrl;
-        fileLink = result.fileLink;
-        deleteLink = result.deleteLink;
-        isLoading = false;
-      });
-
-      if (publicationTime == null && publicationTimeRaw != null) {
-        _parsePublicationTime(publicationTimeRaw!);
-      }
-
-      if (result.commentBodies.isNotEmpty) {
-        setState(() {
-          comments = result.commentBodies;
-          commentsCount = result.commentsCount;
         });
-      } else if (submissionDescription != null) {
-        unawaited(_fetchCommentsNew(submissionDescription!));
+        return;
       }
     } catch (e) {
-      setState(() => isLoading = false);
       debugPrint('Failed to fetch journal details: $e');
 
       if (!mounted) return;
 
-      final lower = e.toString().toLowerCase();
-      final bool isNotFound = (e is JournalNotFoundException) ||
-          lower.contains('not in our database') ||
-          lower.contains('does not exist') ||
-          lower.contains('deleted') ||
-          lower.contains('not found');
-
-      final String message = isNotFound
-          ? 'This journal does not exist or has been deleted'
-          : 'Failed to load journal';
+      final message = journalLoadFailureMessage(e);
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -510,33 +394,6 @@ class _OpenJournalState extends State<OpenJournal>
           Navigator.of(context).pop();
         });
       });
-    }
-  }
-
-  Future<void> _fetchDeleteLinkFallback() async {
-    try {
-      final fetchedDeleteLink =
-          await _api.fetchDeleteLinkFromControls(widget.uniqueNumber);
-      if (fetchedDeleteLink != null && fetchedDeleteLink.trim().isNotEmpty) {
-        setState(() {
-          deleteLink = fetchedDeleteLink;
-        });
-      }
-    } catch (e) {
-      debugPrint('Failed to fetch delete link: $e');
-    }
-  }
-
-  Future<void> _fetchCommentsNew(String body) async {
-    try {
-      final parsed = await _api.fetchCommentsFromBody(body);
-      if (mounted) {
-        setState(() {
-          comments = parsed;
-        });
-      }
-    } catch (e) {
-      debugPrint('Failed to parse comments: $e');
     }
   }
 
@@ -560,7 +417,10 @@ class _OpenJournalState extends State<OpenJournal>
               child: const Text('Cancel')),
           TextButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Delete')),
+              child: const Text(
+                'Delete',
+                style: TextStyle(color: Colors.red),
+              )),
         ],
       ),
     );
@@ -570,43 +430,35 @@ class _OpenJournalState extends State<OpenJournal>
     setState(() => _isDeleting = true);
 
     try {
-      final previousDeleteLink = deleteLink;
-      await _fetchDeleteLinkFallback();
-      deleteLink ??= previousDeleteLink;
-      if (deleteLink == null || !_deleteLinkMatchesCurrentId(deleteLink!)) {
+      final result = await _controller.deleteJournal();
+      if (!mounted) return;
+      if (result.status == JournalDeletionStatus.invalidDeleteLink) {
         showAppSnackBar(context,
             "Safe delete failed: couldn't confirm delete link for this journal.",
             backgroundColor: Colors.red);
         return;
       }
 
-      final statusCode = await _journalActionService.deleteJournal(
-        deleteLink: deleteLink!,
-        journalId: widget.uniqueNumber,
-      );
-      if (statusCode == null) {
+      if (result.status == JournalDeletionStatus.missingCookies) {
         showAppSnackBar(context, 'Please log in to perform this action.',
             backgroundColor: Colors.red);
         return;
       }
 
-      if (statusCode < 200 || statusCode >= 400) {
-        if (!mounted) return;
-        showAppSnackBar(context, 'Delete failed (HTTP $statusCode).',
+      if (result.status == JournalDeletionStatus.httpFailure) {
+        showAppSnackBar(context, 'Delete failed (HTTP ${result.statusCode}).',
             backgroundColor: Colors.red);
         return;
       }
 
-      final wasDeleted = await _api.isJournalDeleted(widget.uniqueNumber);
       if (!mounted) return;
 
-      if (wasDeleted) {
+      if (result.status == JournalDeletionStatus.deleted) {
         widget.onJournalMutated?.call();
         showAppSnackBar(context, 'Journal "$titleForDialog" deleted.',
             backgroundColor: Colors.green);
         Navigator.of(context).pop(true);
       } else {
-        await _fetchDeleteLinkFallback();
         showAppSnackBar(
           context,
           'Delete request completed, but the journal still exists.',
@@ -622,31 +474,6 @@ class _OpenJournalState extends State<OpenJournal>
     }
   }
 
-  void _parsePublicationTime(String rawTime) {
-    try {
-      final parsed = parseJournalPublicationTime(
-        rawTime,
-        applyDstCorrection: isDstCorrectionApplied,
-      );
-      if (parsed != null) {
-        publicationTime = parsed;
-      }
-    } catch (e, stackTrace) {
-      debugPrint("Error parsing publication time: $e");
-      debugPrint("Stack trace: $stackTrace");
-    }
-  }
-
-  String? getFormattedPublicationTime() {
-    if (publicationTimeRaw != null && publicationTimeRaw!.isNotEmpty) {
-      return publicationTimeRaw;
-    }
-    if (publicationTime == null) return null;
-    final localTime = publicationTime!.toLocal();
-    return DateFormat.yMMMd().add_jm().format(localTime);
-  }
-
-  // (legacy _fetchComments removed; use _fetchCommentsNew)
   Future<void> hideComment(String hideLink, String commentId) async {
     final shouldHide = await showDialog<bool>(
       context: context,
@@ -667,10 +494,11 @@ class _OpenJournalState extends State<OpenJournal>
         );
       },
     );
+    if (!mounted) return;
     if (shouldHide == true) {
       try {
-        final statusCode =
-            await _journalActionService.updateCommentVisibility(hideLink);
+        final statusCode = await _controller.updateCommentVisibility(hideLink);
+        if (!mounted) return;
         if (statusCode == null) return;
         if (statusCode == 200) {
           showAppSnackBar(context, "Comment successfully hidden!",
@@ -705,10 +533,12 @@ class _OpenJournalState extends State<OpenJournal>
         );
       },
     );
+    if (!mounted) return;
     if (shouldUnhide == true) {
       try {
         final statusCode =
-            await _journalActionService.updateCommentVisibility(unhideLink);
+            await _controller.updateCommentVisibility(unhideLink);
+        if (!mounted) return;
         if (statusCode == null) return;
         if (statusCode == 200) {
           showAppSnackBar(context, "Comment successfully un-hidden!",
@@ -724,32 +554,12 @@ class _OpenJournalState extends State<OpenJournal>
   }
 
   void _sharePost() {
-    final postUrl =
-        'https://www.furaffinity.net/journal/${widget.uniqueNumber}/';
-    final shareContent = '$postUrl';
-    SharePlus.instance.share(
-      ShareParams(
-        text: shareContent,
-        subject: submissionTitle ?? 'Fur Affinity Post',
-      ),
+    final postUrl = _controller.journalUrl;
+    final shareContent = postUrl;
+    const FaShareService().shareText(
+      text: shareContent,
+      subject: submissionTitle ?? 'Fur Affinity Post',
     );
-  }
-
-  void _addComment(String commentText) {
-    setState(() {
-      comments.add({
-        'profileImage': null,
-        'username': 'You',
-        'text': commentText,
-        'width': 100.0,
-        'isOP': false,
-        'popupDateFull':
-            DateFormat('MMM d, yyyy hh:mm a').format(DateTime.now()),
-        'commentId': null,
-        'deleted': false,
-      });
-      commentsCount = commentsCount + 1;
-    });
   }
 
   void _syncCommentComposerExpansion() {
@@ -799,16 +609,10 @@ class _OpenJournalState extends State<OpenJournal>
       _commentDraftHasText.value = hasText;
     }
 
-    final int collapsedLines = _collapsedComposerLines(_commentController.text);
+    final int collapsedLines = collapsedComposerLines(_commentController.text);
     if (collapsedLines != _commentDraftCollapsedLines.value) {
       _commentDraftCollapsedLines.value = collapsedLines;
     }
-  }
-
-  int _collapsedComposerLines(String text) {
-    if (text.isEmpty) return 1;
-    final lines = '\n'.allMatches(text).length + 1;
-    return lines.clamp(1, 6);
   }
 
   Future<void> _sendInlineComment() async {
@@ -817,19 +621,17 @@ class _OpenJournalState extends State<OpenJournal>
     _isSendingInlineComment.value = true;
 
     try {
-      final success = await _journalCommentService.submitComment(
-        message: commentText,
-        journalId: widget.uniqueNumber,
-      );
+      final success = await _controller.submitComment(commentText);
 
       if (!mounted) return;
 
       if (success) {
-        _addComment(commentText);
+        _controller.addOptimisticComment(commentText, DateTime.now());
         _commentController.clear();
         _commentFocusNode.unfocus();
         await _fetchPostDetailsNew();
 
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Comment posted!'),
@@ -862,42 +664,6 @@ class _OpenJournalState extends State<OpenJournal>
     }
   }
 
-  Widget _buildComposerSendButton({
-    required bool canSend,
-    required bool isSending,
-    bool compact = false,
-  }) {
-    final buttonSize = compact ? 30.0 : 40.0;
-
-    if (isSending) {
-      return SizedBox(
-        width: buttonSize,
-        height: buttonSize,
-        child: const Center(
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      );
-    }
-
-    return IconButton(
-      padding: EdgeInsets.zero,
-      constraints: BoxConstraints.tightFor(
-        width: buttonSize,
-        height: buttonSize,
-      ),
-      visualDensity: VisualDensity.compact,
-      icon: Icon(
-        Icons.send,
-        color: canSend ? const Color(0xFFE09321) : Colors.white54,
-      ),
-      onPressed: canSend ? _sendInlineComment : null,
-    );
-  }
-
   Future<bool> _confirmCloseJournalIfNeeded() async {
     if (_commentController.text.trim().isEmpty) {
       return true;
@@ -919,6 +685,7 @@ class _OpenJournalState extends State<OpenJournal>
   @override
   Widget build(BuildContext context) {
     final translatorSettings = context.watch<TranslatorSettingsProvider>();
+    final commentSettings = context.watch<CommentSettingsProvider>();
     final double viewPaddingBottom = MediaQuery.viewPaddingOf(context).bottom;
     return ValueListenableBuilder<bool>(
       valueListenable: _commentDraftHasText,
@@ -956,6 +723,8 @@ class _OpenJournalState extends State<OpenJournal>
                     Navigator.push(
                       context,
                       MaterialPageRoute(
+                        settings:
+                            const AnalyticsRouteSettings(AppScreens.editJournal),
                         builder: (context) => CreateJournalScreen(
                           uniqueNumber: widget.uniqueNumber,
                           onJournalSubmitted: widget.onJournalMutated,
@@ -988,9 +757,12 @@ class _OpenJournalState extends State<OpenJournal>
                     child: Text('Edit'),
                   ),
                 if (isOwner)
-                  const PopupMenuItem<String>(
+                  PopupMenuItem<String>(
                     value: 'delete',
-                    child: Text('Delete'),
+                    child: const Text(
+                      'Delete',
+                      style: TextStyle(color: Colors.red),
+                    ),
                   ),
                 const PopupMenuItem<String>(
                   value: 'translate',
@@ -1018,6 +790,8 @@ class _OpenJournalState extends State<OpenJournal>
                         FocusScope.of(context).unfocus();
                       },
                       child: RefreshIndicator(
+                        color: const Color(0xFFE09321),
+                        backgroundColor: Colors.black,
                         onRefresh: _fetchPostDetailsNew,
                         child: CustomScrollView(
                           key: ValueKey<int>(_iosScrollRecoveryKey),
@@ -1159,7 +933,7 @@ class _OpenJournalState extends State<OpenJournal>
                                               ),
                                               const SizedBox(height: 6),
                                               Text(
-                                                  'Posted on: ${getFormattedPublicationTime() ?? ''}'),
+                                                  'Posted on: ${_controller.formattedPublicationTime ?? ''}'),
                                             ],
                                           ),
                                         ),
@@ -1232,12 +1006,12 @@ class _OpenJournalState extends State<OpenJournal>
                                                       html_pkg.Display.block,
                                                 ),
                                               },
-                                              onLinkTap: (url, _, __) =>
+                                              onLinkTap: (url, _, _) =>
                                                   handleFALink(context, url!,
                                                       htmlSource:
                                                           submissionDescription,
                                                       getFullUrl:
-                                                          _getFullLinkFromFetchedHtml),
+                                                          _controller.getFullLink),
                                               extensions: [
                                                 html_pkg.TagExtension(
                                                   tagsToExtend: {"i"},
@@ -1420,9 +1194,10 @@ class _OpenJournalState extends State<OpenJournal>
                                                           context) {
                                                     final src = context
                                                         .attributes['src'];
-                                                    if (src == null)
+                                                    if (src == null) {
                                                       return const SizedBox
                                                           .shrink();
+                                                    }
                                                     final resolvedUrl =
                                                         src.startsWith('//')
                                                             ? 'https:$src'
@@ -1508,7 +1283,7 @@ class _OpenJournalState extends State<OpenJournal>
                               ),
                             ),
                             const SliverToBoxAdapter(
-                              child: const Divider(
+                              child: Divider(
                                 height: 3.0,
                                 color: Color(0xFF111111),
                                 thickness: 3.0,
@@ -1531,7 +1306,7 @@ class _OpenJournalState extends State<OpenJournal>
                               ),
                             ),
                             const SliverToBoxAdapter(
-                              child: const Divider(
+                              child: Divider(
                                 height: 3.0,
                                 color: Color(0xFF111111),
                                 thickness: 3.0,
@@ -1543,47 +1318,27 @@ class _OpenJournalState extends State<OpenJournal>
                             SliverPadding(
                               padding:
                                   const EdgeInsets.symmetric(horizontal: 8.0),
-                              sliver: SliverList(
-                                delegate: SliverChildBuilderDelegate(
-                                  (context, index) {
-                                    final comment = comments[index];
-                                    final selectionId =
-                                        _commentSelectionId(comment, index);
-                                    final previousComment =
-                                        index > 0 ? comments[index - 1] : null;
-                                    final nextComment =
-                                        index + 1 < comments.length
-                                            ? comments[index + 1]
-                                            : null;
-                                    final previousNestingLevel =
-                                        previousComment == null
-                                            ? 0
-                                            : ((100.0 -
-                                                        (previousComment[
-                                                                    'width'] ??
-                                                                100)
-                                                            .toDouble()) /
-                                                    3.0)
-                                                .round()
-                                                .clamp(0, 4)
-                                                .toInt();
-                                    final nextNestingLevel = nextComment == null
-                                        ? 0
-                                        : ((100.0 -
-                                                    (nextComment['width'] ??
-                                                            100)
-                                                        .toDouble()) /
-                                                3.0)
-                                            .round()
-                                            .clamp(0, 4)
-                                            .toInt();
-                                    return CommentWidget(
+                              sliver: SliverThreadedComments(
+                                comments: comments,
+                                collapsible: commentSettings.collapsibleCommentsEnabled,
+                                itemBuilder: (context, item) {
+                                  final index = item.index;
+                                  final comment = item.comment;
+                                  final selectionId =
+                                      _commentSelectionId(comment, index);
+                                  return CommentWidget(
                                       key: ValueKey(
                                           comment['commentId'] ?? index),
                                       comment: comment,
-                                      previousNestingLevel:
-                                          previousNestingLevel,
-                                      nextNestingLevel: nextNestingLevel,
+                                      treeLevels: item.treeLevels,
+                                      collapsed: item.collapsed,
+                                      onToggleCollapse:
+                                          item.onToggleCollapse,
+                                      hasAnyCommentSelection: () =>
+                                          _commentSelectedTexts.isNotEmpty,
+                                      animationDuration:
+                                          item.animationDuration,
+                                      animationCurve: item.animationCurve,
                                       onHide: (comment['hideLink'] != null)
                                           ? () => hideComment(
                                               comment['hideLink'],
@@ -1594,6 +1349,11 @@ class _OpenJournalState extends State<OpenJournal>
                                               Navigator.push(
                                                 context,
                                                 MaterialPageRoute(
+                                                  settings:
+                                                      const AnalyticsRouteSettings(
+                                                    AppScreens
+                                                        .editJournalComment,
+                                                  ),
                                                   builder: (context) =>
                                                       EditJournalCommentScreen(
                                                     comment: comment,
@@ -1611,6 +1371,10 @@ class _OpenJournalState extends State<OpenJournal>
                                         await Navigator.push(
                                           context,
                                           MaterialPageRoute(
+                                            settings:
+                                                const AnalyticsRouteSettings(
+                                              AppScreens.journalReply,
+                                            ),
                                             builder: (context) =>
                                                 JournalReplyScreen(
                                               submissionId: widget.uniqueNumber,
@@ -1646,7 +1410,7 @@ class _OpenJournalState extends State<OpenJournal>
                                           url,
                                           htmlSource: commentHtml,
                                           getFullUrl:
-                                              _getFullLinkFromFetchedHtml,
+                                              _controller.getFullLink,
                                         );
                                       },
                                       selectionAreaKey:
@@ -1673,27 +1437,19 @@ class _OpenJournalState extends State<OpenJournal>
                                         comment,
                                         translatorSettings,
                                       ),
-                                    );
-                                  },
-                                  childCount: comments.length,
-                                ),
+                                  );
+                                },
                               ),
                             ),
                             SliverToBoxAdapter(
-                              child: ListenableBuilder(
-                                listenable: Listenable.merge([
-                                  _isCommentComposerExpanded,
-                                  _commentDraftCollapsedLines,
-                                ]),
-                                builder: (context, _) {
-                                  final isExpanded =
-                                      _isCommentComposerExpanded.value;
-                                  final collapsedPreviewLines =
-                                      _commentDraftCollapsedLines.value;
-                                  final composerSpacerHeight = isExpanded
-                                      ? 198.0
-                                      : (72.0 +
-                                          ((collapsedPreviewLines - 1) * 24.0));
+                              child: ValueListenableBuilder<int>(
+                                valueListenable: _commentDraftCollapsedLines,
+                                builder: (context, collapsedPreviewLines, _) {
+                                  final composerSpacerHeight =
+                                      inlineCommentComposerClearance(
+                                    collapsedLines: collapsedPreviewLines,
+                                    viewPaddingBottom: viewPaddingBottom,
+                                  );
                                   return SizedBox(height: composerSpacerHeight);
                                 },
                               ),
@@ -1719,222 +1475,40 @@ class _OpenJournalState extends State<OpenJournal>
                       },
                     ),
                   ),
-                ],
-              ),
-        bottomNavigationBar: isLoading
-            ? null
-            : RepaintBoundary(
-                child: Container(
-                  color: Colors.black,
-                  child: SafeArea(
-                    bottom: true,
-                    child: ListenableBuilder(
-                      listenable: Listenable.merge([
-                        _keyboardInset,
-                        _isCommentComposerExpanded,
-                      ]),
-                      builder: (context, _) {
-                        final keyboardInset = _keyboardInset.value;
-                        return Padding(
-                          padding: EdgeInsets.only(
-                            left: 8,
-                            right: 8,
-                            bottom: keyboardInset > 0
-                                ? (keyboardInset - viewPaddingBottom + 8)
-                                    .clamp(0.0, double.infinity)
-                                : 0.0,
-                            top: 8,
-                          ),
-                          child: ListenableBuilder(
-                            listenable: Listenable.merge([
-                              _isCommentComposerExpanded,
-                              _commentDraftCollapsedLines,
-                              _commentDraftHasText,
-                              _showScrollToTopNotifier,
-                              _isSendingInlineComment,
-                            ]),
-                            builder: (context, _) {
-                              final isExpanded =
-                                  _isCommentComposerExpanded.value;
-                              final collapsedLines =
-                                  _commentDraftCollapsedLines.value;
-                              final hasText = _commentDraftHasText.value;
-                              final isSending = _isSendingInlineComment.value;
-                              final canSend = !isSending && hasText;
-                              final minLines = isExpanded ? 6 : collapsedLines;
-                              final maxLines = isExpanded ? 6 : collapsedLines;
-                              final isCollapsedSingleLine =
-                                  !isExpanded && collapsedLines == 1;
-
-                              const compactSingleLineVerticalPadding = 8.0;
-                              final topPadding = isExpanded
-                                  ? 12.0
-                                  : (isCollapsedSingleLine
-                                      ? compactSingleLineVerticalPadding
-                                      : 8.0);
-                              final bottomPadding = isExpanded
-                                  ? 8.0
-                                  : (isCollapsedSingleLine
-                                      ? compactSingleLineVerticalPadding
-                                      : 8.0);
-
-                              return Row(
-                                crossAxisAlignment: isCollapsedSingleLine
-                                    ? CrossAxisAlignment.center
-                                    : CrossAxisAlignment.end,
-                                children: [
-                                  ClipRect(
-                                    child: AnimatedSize(
-                                      duration:
-                                          const Duration(milliseconds: 210),
-                                      curve: Curves.easeInOut,
-                                      alignment: Alignment.centerLeft,
-                                      child: ValueListenableBuilder<bool>(
-                                        valueListenable:
-                                            _showScrollToTopNotifier,
-                                        builder: (context, show, _) {
-                                          return Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              if (show && !isExpanded)
-                                                SizedBox(
-                                                  width: 36,
-                                                  height: 36,
-                                                  child: FloatingActionButton
-                                                      .small(
-                                                    heroTag:
-                                                        'journal_scroll_top',
-                                                    backgroundColor:
-                                                        const Color(0xFFE09321),
-                                                    elevation: 0,
-                                                    onPressed: () {
-                                                      _scrollController
-                                                          .animateTo(
-                                                        0,
-                                                        duration:
-                                                            const Duration(
-                                                                milliseconds:
-                                                                    300),
-                                                        curve: Curves.easeOut,
-                                                      );
-                                                    },
-                                                    child: const Icon(
-                                                      Icons.arrow_upward,
-                                                      size: 18,
-                                                    ),
-                                                  ),
-                                                ),
-                                              if (show && !isExpanded)
-                                                const SizedBox(width: 8),
-                                            ],
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Stack(
-                                      children: [
-                                        Listener(
-                                          behavior: HitTestBehavior.translucent,
-                                          onPointerDown:
-                                              _handleCommentComposerPointerDown,
-                                          child: TextField(
-                                            controller: _commentController,
-                                            focusNode: _commentFocusNode,
-                                            style: const TextStyle(
-                                                color: Colors.white),
-                                            keyboardType:
-                                                TextInputType.multiline,
-                                            textInputAction:
-                                                TextInputAction.newline,
-                                            minLines: minLines,
-                                            maxLines: maxLines,
-                                            scrollPadding:
-                                                const EdgeInsets.only(
-                                                    bottom: 8),
-                                            decoration: InputDecoration(
-                                              hintText: 'Add a comment...',
-                                              hintStyle: const TextStyle(
-                                                  color: Colors.white54),
-                                              contentPadding:
-                                                  EdgeInsets.fromLTRB(
-                                                12,
-                                                topPadding,
-                                                56,
-                                                bottomPadding,
-                                              ),
-                                              filled: true,
-                                              isDense: isCollapsedSingleLine,
-                                              fillColor:
-                                                  const Color(0xFF151515),
-                                              border: OutlineInputBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(10),
-                                                borderSide: BorderSide.none,
-                                              ),
-                                            ),
-                                            contextMenuBuilder:
-                                                BBCodeContextMenu.builder(
-                                                    _commentController),
-                                          ),
-                                        ),
-                                        if (isCollapsedSingleLine)
-                                          Positioned.fill(
-                                            child: Align(
-                                              alignment: Alignment.centerRight,
-                                              child: Padding(
-                                                padding: const EdgeInsets.only(
-                                                    right: 4),
-                                                child: _buildComposerSendButton(
-                                                  canSend: canSend,
-                                                  isSending: isSending,
-                                                  compact: true,
-                                                ),
-                                              ),
-                                            ),
-                                          )
-                                        else
-                                          Positioned(
-                                            top: 4,
-                                            right: 4,
-                                            child: _buildComposerSendButton(
-                                              canSend: canSend,
-                                              isSending: isSending,
-                                            ),
-                                          ),
-                                        if (isExpanded && hasText && !isSending)
-                                          Positioned(
-                                            right: 4,
-                                            bottom: 4,
-                                            child: IconButton(
-                                              icon: const Icon(
-                                                Icons.clear,
-                                                color: Colors.white54,
-                                              ),
-                                              onPressed: () {
-                                                _commentController.clear();
-                                              },
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: InlineCommentComposer(
+                      controller: _commentController,
+                      focusNode: _commentFocusNode,
+                      keyboardInset: _keyboardInset,
+                      isExpanded: _isCommentComposerExpanded,
+                      collapsedLines: _commentDraftCollapsedLines,
+                      hasText: _commentDraftHasText,
+                      showScrollToTop: _showScrollToTopNotifier,
+                      isSending: _isSendingInlineComment,
+                      viewPaddingBottom: viewPaddingBottom,
+                      scrollToTopHeroTag: 'journal_scroll_top',
+                      onPointerDown: _handleCommentComposerPointerDown,
+                      onScrollToTop: () {
+                        _scrollController.animateTo(
+                          0,
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOut,
                         );
                       },
+                      onSend: _sendInlineComment,
+                      onKeyboardClosing: _dismissCommentComposerFocus,
                     ),
                   ),
-                ),
+                ],
               ),
       ),
     );
   }
 
   String fixTruncatedLinks(String htmlContent) {
-    return replaceTruncatedJournalLinks(htmlContent);
+    return _controller.fixTruncatedLinks(htmlContent);
   }
 }

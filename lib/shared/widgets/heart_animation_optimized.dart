@@ -1,6 +1,6 @@
 // heart_animation_optimized.dart
 import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A widget that shows:
 /// - A small heart if [isFavorite] is true.
@@ -19,19 +19,15 @@ class HeartAnimationOptimized extends StatefulWidget {
   /// Animation duration for the big heart
   final Duration animationDuration;
 
-  /// Called when the user toggles the favorite state
-  final ValueChanged<bool> onToggle;
-
   const HeartAnimationOptimized({
-    Key? key,
+    super.key,
     required this.isFavorite,
     required this.wasInitiallyFavorited,
     required this.child,
     required this.containerWidth,
     required this.containerHeight,
-    this.animationDuration = const Duration(milliseconds: 300),
-    required this.onToggle,
-  }) : super(key: key);
+    this.animationDuration = const Duration(milliseconds: 600),
+  });
 
   @override
   State<HeartAnimationOptimized> createState() => HeartAnimationOptimizedState();
@@ -71,7 +67,16 @@ class HeartAnimationOptimizedState extends State<HeartAnimationOptimized>
 
     final curve = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
     _scaleAnim = Tween<double>(begin: 1.0, end: 1.4).animate(curve);
-    _opacityAnim = Tween<double>(begin: 0.0, end: 1.0).animate(curve);
+    _opacityAnim = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.0, end: 1.0),
+        weight: 1,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 0.0),
+        weight: 1,
+      ),
+    ]).animate(_controller);
   }
 
   @override

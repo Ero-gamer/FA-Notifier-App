@@ -1,49 +1,61 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/fa/fa_edit_comment_service.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import 'package:fanotifier/features/comments/domain/comment_edit_repository.dart';
+import 'package:fanotifier/shared/utils/bbcode_context_menu.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
 
 class EditJournalCommentScreen extends StatefulWidget {
   final Map<String, dynamic> comment;
   final String editLink;
   final VoidCallback onUpdateComment;
+  final CommentEditRepository? commentEditRepository;
 
-  EditJournalCommentScreen({
+  const EditJournalCommentScreen({
+    super.key,
     required this.comment,
     required this.editLink,
     required this.onUpdateComment,
+    this.commentEditRepository,
   });
 
   @override
-  _EditJournalCommentScreenState createState() => _EditJournalCommentScreenState();
+  State<EditJournalCommentScreen> createState() =>
+      _EditJournalCommentScreenState();
 }
 
 class _EditJournalCommentScreenState extends State<EditJournalCommentScreen> {
   final TextEditingController _controller = TextEditingController();
   bool _isLoading = false;
-  late AuthenticatedFaEditCommentService _editCommentService;
+  late final CommentEditRepository _editCommentRepository;
+  late final bool _ownsEditCommentRepository;
 
   @override
   void initState() {
     super.initState();
     _controller.text = widget.comment['text'];
-    _editCommentService = AuthenticatedFaEditCommentService();
+    _ownsEditCommentRepository = widget.commentEditRepository == null;
+    _editCommentRepository = widget.commentEditRepository ??
+        context.read<CommentEditRepositoryFactory>()();
     _loadEditForm();
   }
 
   @override
   void dispose() {
-    _editCommentService.close();
+    if (_ownsEditCommentRepository) {
+      _editCommentRepository.close();
+    }
     _controller.dispose();
     super.dispose();
   }
   Future<void> _loadEditForm() async {
     setState(() => _isLoading = true);
 
-    final result = await _editCommentService.loadEditCommentText(
+    final result = await _editCommentRepository.loadEditCommentText(
       editLink: widget.editLink,
     );
 
+    if (!mounted) return;
     if (result.errorMessage != null) {
       _showMessage(result.errorMessage!, isError: true);
     } else if (result.textarea != null) {
@@ -59,7 +71,7 @@ class _EditJournalCommentScreenState extends State<EditJournalCommentScreen> {
 
     final updatedText = _controller.text;
 
-    final result = await _editCommentService.submitEditComment(
+    final result = await _editCommentRepository.submitEditComment(
       editLink: widget.editLink,
       updatedText: updatedText,
       requireFValue: false,
@@ -67,6 +79,7 @@ class _EditJournalCommentScreenState extends State<EditJournalCommentScreen> {
       logFormDebug: true,
     );
 
+    if (!mounted) return;
     if (result.success) {
       widget.onUpdateComment();
       _showMessage("Comment successfully updated!", isError: false);
@@ -75,7 +88,7 @@ class _EditJournalCommentScreenState extends State<EditJournalCommentScreen> {
       _showMessage(result.errorMessage!, isError: true);
     }
 
-    setState(() => _isLoading = false);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   void _showMessage(String message, {bool isError = false}) {

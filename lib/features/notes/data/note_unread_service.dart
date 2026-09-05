@@ -5,9 +5,10 @@ import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import 'package:FANotifier/features/notes/domain/message_model.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/features/notes/domain/message_model.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/network/fa_request_coordinator.dart';
 
 class NoteUnreadService {
   NoteUnreadService({
@@ -49,8 +50,10 @@ class NoteUnreadService {
         'move_to': 'unread',
       };
 
+      final url = 'https://www.furaffinity.net/msg/pms/$pageNum/$msgId/';
+      await FaRequestCoordinator.instance.waitForTurn(label: 'POST $url');
       final response = await dio.post(
-        'https://www.furaffinity.net/msg/pms/$pageNum/$msgId/',
+        url,
         data: formData,
         options: Options(
           headers: {
@@ -68,8 +71,12 @@ class NoteUnreadService {
           },
           followRedirects: false,
           validateStatus: (s) =>
-              s != null && ((s >= 200 && s < 400) || s == 302),
+              s != null && s >= 200 && s < 600,
         ),
+      );
+      FaRequestCoordinator.instance.recordHttpStatus(
+        statusCode: response.statusCode,
+        responseBody: response.statusCode == 403 ? response.data : null,
       );
 
       if (response.statusCode != 302 && response.statusCode != 200) {

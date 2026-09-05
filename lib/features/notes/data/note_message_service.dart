@@ -5,12 +5,14 @@ import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import 'package:FANotifier/features/notes/data/message_detail_parser.dart';
-import 'package:FANotifier/features/notes/domain/note_message_models.dart';
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/features/notes/data/message_detail_parser.dart';
+import 'package:fanotifier/features/notes/domain/note_message_models.dart';
+import 'package:fanotifier/features/notes/domain/note_message_repository.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/network/fa_request_coordinator.dart';
 
-class NoteMessageService {
+class NoteMessageService implements NoteMessageRepository {
   NoteMessageService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ??
@@ -27,18 +29,22 @@ class NoteMessageService {
   final Dio _dio = Dio();
   final CookieJar _cookieJar = CookieJar();
 
+  @override
   void close() {
     _dio.close();
   }
 
+  @override
   Future<NoteMessageFetchResult> fetchMessageDetails({
     required String messageLink,
     required String folder,
     bool closeConnection = false,
   }) async {
     await _loadCookies(folder);
+    final url = 'https://www.furaffinity.net$messageLink';
+    await FaRequestCoordinator.instance.waitForTurn(label: 'GET $url');
     final response = await _dio.get(
-      'https://www.furaffinity.net$messageLink',
+      url,
       options: Options(
         responseType: ResponseType.plain,
         headers: {
@@ -51,6 +57,10 @@ class NoteMessageService {
           if (!closeConnection) 'Accept-Language': 'en-US,en;q=0.9,ru;q=0.8',
         },
       ),
+    );
+    FaRequestCoordinator.instance.recordHttpStatus(
+      statusCode: response.statusCode,
+      responseBody: response.statusCode == 403 ? response.data : null,
     );
 
     if (response.statusCode == 302) {
@@ -70,6 +80,7 @@ class NoteMessageService {
     return NoteMessageFetchResult(statusCode: response.statusCode);
   }
 
+  @override
   Future<int?> markAsUnread({
     required String folder,
     required String messageId,
@@ -83,8 +94,10 @@ class NoteMessageService {
       'move_to': 'unread',
     };
 
+    final url = 'https://www.furaffinity.net/msg/pms/$pageNumber/$messageId/';
+    await FaRequestCoordinator.instance.waitForTurn(label: 'POST $url');
     final response = await _dio.post(
-      'https://www.furaffinity.net/msg/pms/$pageNumber/$messageId/',
+      url,
       data: formData,
       options: Options(
         headers: {
@@ -101,10 +114,13 @@ class NoteMessageService {
         },
         followRedirects: false,
         validateStatus: (status) {
-          return status != null &&
-              (status >= 200 && status < 400 || status == 302);
+          return status != null && status >= 200 && status < 600;
         },
       ),
+    );
+    FaRequestCoordinator.instance.recordHttpStatus(
+      statusCode: response.statusCode,
+      responseBody: response.statusCode == 403 ? response.data : null,
     );
 
     return response.statusCode;
@@ -115,7 +131,7 @@ class NoteMessageService {
     _dio.options.headers['User-Agent'] = FAHttp.userAgent;
     _dio.options.followRedirects = true;
     _dio.options.validateStatus = (status) {
-      return status != null && (status >= 200 && status < 400);
+      return status != null && status >= 200 && status < 600;
     };
   }
 

@@ -1,27 +1,40 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'dart:async';
-import 'package:FANotifier/features/profile/data/profile_image_row_layout.dart';
-import 'package:FANotifier/features/profile/data/profile_scraps_service.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/features/submissions/presentation/openpost.dart';
-import 'package:FANotifier/features/submissions/data/favorite_service.dart';
-import 'package:FANotifier/shared/widgets/heart_animation.dart';
-import 'package:FANotifier/shared/widgets/fa_thumbnail_display.dart';
+import 'package:provider/provider.dart';
+import 'package:fanotifier/features/profile/presentation/profile_image_row_layout.dart';
+import 'package:fanotifier/features/profile/domain/profile_scraps_repository.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/features/submissions/presentation/openpost.dart';
+import 'package:fanotifier/features/submissions/presentation/submission_favorite_state_controller.dart';
+import 'package:fanotifier/features/submissions/domain/submission_management_models.dart';
+import 'package:fanotifier/features/submissions/domain/submission_management_repository.dart';
+import 'package:fanotifier/shared/widgets/heart_animation.dart';
+import 'package:fanotifier/shared/widgets/fa_thumbnail_display.dart';
+
+const double _profileSelectionBorderWidth = 2.0;
 
 class ProfileScrapsSliver extends StatefulWidget {
   final String username;
+  final bool selectionMode;
+  final ValueChanged<int> onSelectionCountChanged;
 
-  const ProfileScrapsSliver({required this.username, Key? key}) : super(key: key);
+  const ProfileScrapsSliver({
+    required this.username,
+    required this.selectionMode,
+    required this.onSelectionCountChanged,
+    super.key,
+  });
 
   @override
-  _ProfileScrapsSliverState createState() => _ProfileScrapsSliverState();
+  ProfileScrapsSliverState createState() => ProfileScrapsSliverState();
 }
 
-class _ProfileScrapsSliverState extends State<ProfileScrapsSliver> {
+class ProfileScrapsSliverState extends State<ProfileScrapsSliver> {
   String? _nextPageUrl;
   bool _isLoading = false;
   bool _hasMore = true;
+  int _fetchGeneration = 0;
 
 
   final List<Map<String, dynamic>> _images = [];
@@ -29,29 +42,151 @@ class _ProfileScrapsSliverState extends State<ProfileScrapsSliver> {
   final List<List<Map<String, dynamic>>> _imageRows = [];
   final List<Map<String, dynamic>> _normalImagesQueue = [];
 
-  final ProfileScrapsService _profileScrapsService = ProfileScrapsService();
+  late final ProfileScrapsRepository _profileScrapsRepository;
 
-  // Favorite functionality
-  final Set<String> _favoritedImages = {};
-  final Map<String, String> _favUrls = {};
-  final Map<String, String> _unfavUrls = {};
-  final FavoriteService _favoriteService = FavoriteService();
+  final Set<String> _selectedSubmissionIds = {};
+  final Map<String, ValueNotifier<bool>> _selectionStates =
+      <String, ValueNotifier<bool>>{};
+  late final SubmissionManagementRepository _managementRepository;
+
+  int get selectedCount => _selectedSubmissionIds.length;
 
   @override
   void initState() {
     super.initState();
-    // Set the initial URL for scraps pagination:
-    _nextPageUrl = 'https://www.furaffinity.net/scraps/${widget.username}/';
-    _fetchImages();
+    _profileScrapsRepository = context.read<ProfileScrapsRepository>();
+    _managementRepository = context.read<SubmissionManagementRepository>();
+    _nextPageUrl =
+        _profileScrapsRepository.buildInitialScrapsPageUrl(widget.username);
+    unawaited(_fetchImages());
   }
 
+  @override
+  void didUpdateWidget(ProfileScrapsSliver oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectionMode && !widget.selectionMode) {
+      _clearSelectionState();
+    }
+    if (oldWidget.username != widget.username) {
+      unawaited(refresh());
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final notifier in _selectionStates.values) {
+      notifier.dispose();
+    }
+    _selectionStates.clear();
+    super.dispose();
+  }
+
+  ValueNotifier<bool> _selectionState(String submissionId) {
+    return _selectionStates.putIfAbsent(
+      submissionId,
+      () => ValueNotifier<bool>(_selectedSubmissionIds.contains(submissionId)),
+    );
+  }
+
+  void _setSelectionState(String submissionId, bool selected) {
+    if (selected) {
+      _selectedSubmissionIds.add(submissionId);
+    } else {
+      _selectedSubmissionIds.remove(submissionId);
+    }
+    _selectionState(submissionId).value = selected;
+  }
+
+  void _clearSelectionState() {
+    final selectedIds = _selectedSubmissionIds.toList(growable: false);
+    _selectedSubmissionIds.clear();
+    for (final id in selectedIds) {
+      final notifier = _selectionStates[id];
+      if (notifier != null) notifier.value = false;
+    }
+  }
+
+  void _resetTileStates() {
+    final staleNotifiers = _selectionStates.values.toList(growable: false);
+    _selectionStates.clear();
+    if (staleNotifiers.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final notifier in staleNotifiers) {
+        notifier.dispose();
+      }
+    });
+  }
+
+  void clearSelection() {
+    if (_selectedSubmissionIds.isEmpty) return;
+    _clearSelectionState();
+    widget.onSelectionCountChanged(0);
+  }
+
+  void toggleAllDisplayedSelection() {
+    final displayedIds = _images
+        .map((image) => image['uniqueNumber'])
+        .whereType<String>()
+        .where((id) => RegExp(r'^\d+$').hasMatch(id))
+        .toSet();
+    if (displayedIds.isEmpty) return;
+    final selectAll = !_selectedSubmissionIds.containsAll(displayedIds);
+    for (final id in displayedIds) {
+      _setSelectionState(id, selectAll);
+    }
+    widget.onSelectionCountChanged(_selectedSubmissionIds.length);
+  }
+
+  Future<FaContentManagementResult> moveSelectedToGallery() {
+    return _managementRepository.moveProfileScrapsToGallery(
+      Set<String>.unmodifiable(_selectedSubmissionIds),
+    );
+  }
+
+  void _toggleSelection(String submissionId) {
+    if (!RegExp(r'^\d+$').hasMatch(submissionId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This scrap cannot be selected. Refresh and try again.'),
+        ),
+      );
+      return;
+    }
+    _setSelectionState(
+      submissionId,
+      !_selectedSubmissionIds.contains(submissionId),
+    );
+    widget.onSelectionCountChanged(_selectedSubmissionIds.length);
+  }
+
+  Future<void> refresh() async {
+    if (!mounted) return;
+    _fetchGeneration++;
+    final selectionChanged = _selectedSubmissionIds.isNotEmpty;
+    _resetTileStates();
+    setState(() {
+      _nextPageUrl =
+          _profileScrapsRepository.buildInitialScrapsPageUrl(widget.username);
+      _isLoading = false;
+      _hasMore = true;
+      _images.clear();
+      _imageRows.clear();
+      _normalImagesQueue.clear();
+      _selectedSubmissionIds.clear();
+    });
+    if (selectionChanged) widget.onSelectionCountChanged(0);
+    await _fetchImages();
+  }
 
   Future<void> _fetchImages() async {
-    if (_isLoading || _nextPageUrl == null) return;
+    if (!mounted || _isLoading || _nextPageUrl == null) return;
+    final fetchGeneration = _fetchGeneration;
     setState(() => _isLoading = true);
 
     try {
-      final result = await _profileScrapsService.fetchScrapsPage(_nextPageUrl!);
+      final result =
+          await _profileScrapsRepository.fetchScrapsPage(_nextPageUrl!);
+      if (!mounted || fetchGeneration != _fetchGeneration) return;
       setState(() {
         _images.addAll(result.posts);
         appendProfileImagesIntoRows(
@@ -66,6 +201,7 @@ class _ProfileScrapsSliverState extends State<ProfileScrapsSliver> {
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted || fetchGeneration != _fetchGeneration) return;
       setState(() => _isLoading = false);
       debugPrint("Error fetching scraps: $e");
     }
@@ -76,80 +212,6 @@ class _ProfileScrapsSliverState extends State<ProfileScrapsSliver> {
       faNetworkImageProvider(image['url']).then((provider) {
         if (mounted) precacheImage(provider, context);
       });
-    }
-  }
-
-  // Favorite logic
-  Future<void> _fetchPostDetails(String uniqueNumber) async {
-    try {
-      final links =
-          await _profileScrapsService.fetchPostFavoriteLinks(uniqueNumber);
-      if (links != null) {
-        if (links.hasAnyUrl) {
-          if (links.hasFavUrl) _favUrls[uniqueNumber] = links.favUrl;
-          if (links.hasUnfavUrl) _unfavUrls[uniqueNumber] = links.unfavUrl;
-          if (links.hasUnfavUrl && !links.hasFavUrl) {
-            _favoritedImages.add(uniqueNumber);
-          }
-          if (links.hasFavUrl && !links.hasUnfavUrl) {
-            _favoritedImages.remove(uniqueNumber);
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Error fetching post details for $uniqueNumber => $e');
-    }
-  }
-
-  Future<void> _refetchFavLinks(String uniqueNumber) async {
-    _favUrls[uniqueNumber] = '';
-    _unfavUrls[uniqueNumber] = '';
-    await _fetchPostDetails(uniqueNumber);
-  }
-
-  Future<void> _toggleFavorite(String uniqueNumber, bool wantFavorite) async {
-    bool hasFavUrl = _favUrls[uniqueNumber]?.isNotEmpty ?? false;
-    bool hasUnfavUrl = _unfavUrls[uniqueNumber]?.isNotEmpty ?? false;
-
-
-    if (!hasFavUrl && !hasUnfavUrl) {
-      await _fetchPostDetails(uniqueNumber);
-      hasFavUrl = _favUrls[uniqueNumber]?.isNotEmpty ?? false;
-      hasUnfavUrl = _unfavUrls[uniqueNumber]?.isNotEmpty ?? false;
-    }
-
-    final isCurrentlyFav = _favoritedImages.contains(uniqueNumber);
-    if (wantFavorite == isCurrentlyFav) {
-
-      return;
-    }
-
-    final urlToUse = wantFavorite ? _favUrls[uniqueNumber] : _unfavUrls[uniqueNumber];
-    if (urlToUse == null || urlToUse.isEmpty) {
-      debugPrint('No URL found for fav/unfav on $uniqueNumber');
-      return;
-    }
-
-    // Optimistic update
-    if (wantFavorite) {
-      _favoritedImages.add(uniqueNumber);
-    } else {
-      _favoritedImages.remove(uniqueNumber);
-    }
-    setState(() {});
-
-    final success = await _favoriteService.executePostWithRetry(urlToUse);
-    if (success) {
-      await _refetchFavLinks(uniqueNumber);
-      setState(() {});
-    } else {
-      // revert
-      if (wantFavorite) {
-        _favoritedImages.remove(uniqueNumber);
-      } else {
-        _favoritedImages.add(uniqueNumber);
-      }
-      setState(() {});
     }
   }
 
@@ -220,27 +282,34 @@ class _ProfileScrapsSliverState extends State<ProfileScrapsSliver> {
   Widget _buildImageContainer(Map<String, dynamic> im, double width, double height) {
     final imageUrl = im['url'] as String;
     final uniqueNumber = im['uniqueNumber'] as String;
-    final isFav = _favoritedImages.contains(uniqueNumber);
     final String? rating = im['rating'] as String?;
     final String? title = im['title'] as String?;
     final String? author = null;
 
-    return _FavImageTileScrapsSliver(
-      width: width,
-      height: height,
-      imageUrl: imageUrl,
-      isFav: isFav,
-      rating: rating,
-      title: title,
-      author: author,
-      onToggle: (val) => _toggleFavorite(uniqueNumber, val),
-      onTap: () {
-        Navigator.push(
-          context,
-          OpenPost.route(
-            imageUrl: imageUrl,
-            uniqueNumber: uniqueNumber,
-          ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: _selectionState(uniqueNumber),
+      builder: (context, isSelected, child) {
+        return _FavImageTileScrapsSliver(
+          key: ValueKey<String>('profile-scrap-$uniqueNumber'),
+          width: width,
+          height: height,
+          imageUrl: imageUrl,
+          submissionId: uniqueNumber,
+          rating: rating,
+          title: title,
+          author: author,
+          selectionMode: widget.selectionMode,
+          isSelected: isSelected,
+          onSelectionToggle: () => _toggleSelection(uniqueNumber),
+          onTap: () {
+            Navigator.push(
+              context,
+              OpenPost.route(
+                imageUrl: imageUrl,
+                uniqueNumber: uniqueNumber,
+              ),
+            );
+          },
         );
       },
     );
@@ -302,106 +371,149 @@ class _FavImageTileScrapsSliver extends StatefulWidget {
   final double width;
   final double height;
   final String imageUrl;
-  final bool isFav;
+  final String submissionId;
   final String? rating;
   final String? title;
   final String? author;
-  final ValueChanged<bool> onToggle;
   final VoidCallback onTap;
+  final bool selectionMode;
+  final bool isSelected;
+  final VoidCallback onSelectionToggle;
 
   const _FavImageTileScrapsSliver({
-    Key? key,
+    super.key,
     required this.width,
     required this.height,
     required this.imageUrl,
-    required this.isFav,
+    required this.submissionId,
     required this.rating,
     required this.title,
     required this.author,
-    required this.onToggle,
     required this.onTap,
-  }) : super(key: key);
+    required this.selectionMode,
+    required this.isSelected,
+    required this.onSelectionToggle,
+  });
 
   @override
   State<_FavImageTileScrapsSliver> createState() => _FavImageTileScrapsSliverState();
 }
 
 class _FavImageTileScrapsSliverState extends State<_FavImageTileScrapsSliver> {
-  late bool _localFav;
-
-  @override
-  void initState() {
-    super.initState();
-    _localFav = widget.isFav;
-  }
-
-  @override
-  void didUpdateWidget(covariant _FavImageTileScrapsSliver oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isFav != widget.isFav) {
-      setState(() => _localFav = widget.isFav);
-    }
-  }
-
   Widget _buildPlaceholder(double width, double height) {
     return Container(
       width: width,
       height: height,
-      color: Colors.grey[300],
+      color: const Color(0xFF2C2C2C),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: widget.onTap,
-      onLongPress: () => setState(() => _localFav = !_localFav),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          HeartAnimationWidget(
-            isFavorite: _localFav,
-            containerWidth: widget.width,
-            containerHeight: widget.height,
-            onDebounceComplete: (finalVal) => widget.onToggle(finalVal),
-            debounceDuration: const Duration(seconds: 2),
-            child: FaThumbnailOutline(
-              rating: widget.rating,
-              borderRadius: 8,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: FaNetworkImage(
-                  widget.imageUrl,
-                  width: widget.width,
-                  height: widget.height,
-                  fit: BoxFit.cover,
-                  loadingBuilder: (context, child, loadingProgress) {
-                    if (loadingProgress == null) {
-                      return child;
-                    }
-                    return _buildPlaceholder(widget.width, widget.height);
-                  },
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      width: widget.width,
-                      height: widget.height,
-                      color: Colors.grey,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.error, color: Colors.red),
-                    );
-                  },
-                ),
-
+    final isFavorite = context.select<SubmissionFavoriteStateController, bool>(
+      (controller) => controller.valueFor(widget.submissionId, false),
+    );
+    final thumbnail = FaThumbnailOutline(
+      rating: widget.rating,
+      borderRadius: 8,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: widget.width,
+          height: widget.height,
+          color: const Color(0xFF2C2C2C),
+          child: FaNetworkImage(
+            widget.imageUrl,
+            width: widget.width,
+            height: widget.height,
+            fit: BoxFit.cover,
+            loadingBuilder: (context, child, loadingProgress) {
+              if (loadingProgress == null) return child;
+              return _buildPlaceholder(widget.width, widget.height);
+            },
+            errorBuilder: (context, error, stackTrace) {
+              return Container(
+                width: widget.width,
+                height: widget.height,
+                color: Colors.grey,
+                alignment: Alignment.center,
+                child: const Icon(Icons.error, color: Colors.red),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    final image = Stack(
+      children: [
+        HeartAnimationWidget(
+          isFavorite: isFavorite,
+          containerWidth: widget.width,
+          containerHeight: widget.height,
+          child: thumbnail,
+        ),
+        Positioned.fill(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            decoration: BoxDecoration(
+              color: widget.selectionMode
+                  ? widget.isSelected
+                      ? Colors.black54
+                      : Colors.black26
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: widget.selectionMode && widget.isSelected
+                    ? const Color(0xFFE09321)
+                    : Colors.transparent,
+                width: _profileSelectionBorderWidth,
               ),
             ),
           ),
-          FaThumbnailCaption(
-            maxWidth: widget.width,
-            title: widget.title,
-            author: widget.author,
+        ),
+        if (widget.selectionMode)
+          Positioned.fill(
+            child: Center(
+              child: Icon(
+                widget.isSelected
+                    ? Icons.check_circle
+                    : Icons.radio_button_unchecked,
+                color: widget.isSelected
+                    ? const Color(0xFFE09321)
+                    : Colors.white,
+                size: 30,
+              ),
+            ),
           ),
-        ],
+      ],
+    );
+    return Semantics(
+      button: true,
+      selected: widget.selectionMode ? widget.isSelected : null,
+      label: widget.selectionMode
+          ? '${widget.title ?? 'Scrap'}, ${widget.isSelected ? 'selected' : 'not selected'}'
+          : widget.title,
+      child: GestureDetector(
+        onTap:
+            widget.selectionMode ? widget.onSelectionToggle : widget.onTap,
+        onLongPress: widget.selectionMode
+            ? widget.onSelectionToggle
+            : () => context.read<SubmissionFavoriteStateController>().toggle(
+                  submissionId: widget.submissionId,
+                  fallbackIsFavorite: false,
+                ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            image,
+            FaThumbnailCaption(
+              maxWidth: widget.width,
+              title: widget.title,
+              author: widget.author,
+            ),
+          ],
+        ),
       ),
     );
   }

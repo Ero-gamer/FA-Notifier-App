@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:FANotifier/features/notifications/domain/notification_counts.dart';
+import 'package:fanotifier/features/notifications/domain/activity_count_change_policy.dart';
+import 'package:fanotifier/shared/fa/domain/notification_counts.dart';
 
 class ActivitiesNotificationStateStore {
   static final ActivitiesNotificationStateStore _i =
@@ -15,6 +16,18 @@ class ActivitiesNotificationStateStore {
   static const String _kJournals = 'last_seen_activities_journals';
   static const String _kNotes = 'last_seen_activities_notes';
 
+  static const String _kObservedSubmissions =
+      'last_observed_activities_submissions';
+  static const String _kObservedWatches = 'last_observed_activities_watches';
+  static const String _kObservedComments = 'last_observed_activities_comments';
+  static const String _kObservedFavorites =
+      'last_observed_activities_favorites';
+  static const String _kObservedJournals = 'last_observed_activities_journals';
+  static const String _kObservedNotes = 'last_observed_activities_notes';
+  static const String _kObservedSchemaVersion =
+      'activities_observed_schema_version';
+  static const int _observedSchemaVersion = 1;
+
   static const String _kLastShownSubmissions =
       'last_shown_activities_submissions';
   static const String _kLastShownWatches = 'last_shown_activities_watches';
@@ -23,20 +36,38 @@ class ActivitiesNotificationStateStore {
   static const String _kLastShownJournals = 'last_shown_activities_journals';
   static const String _kLastShownNotes = 'last_shown_activities_notes';
   static const String _kLastShownBody = 'last_shown_activities_body';
+  static const String _kDeferredSubmissions =
+      'deferred_activities_submissions';
+  static const String _kDeferredWatches = 'deferred_activities_watches';
+  static const String _kDeferredComments = 'deferred_activities_comments';
+  static const String _kDeferredFavorites = 'deferred_activities_favorites';
+  static const String _kDeferredJournals = 'deferred_activities_journals';
+  static const String _kDeferredNotes = 'deferred_activities_notes';
+  static const String _kDeferredBody = 'deferred_activities_body';
+  static const String _kDeferredUpdatedAtMs = 'deferred_activities_at_ms';
   static const String _kAcknowledgeOnNextForegroundFetch =
       'acknowledge_activities_on_next_foreground_fetch_v2';
   static const String _kBaselineSchemaVersion =
       'activities_baseline_schema_version';
   static const int _baselineSchemaVersion = 1;
 
+  static const ActivityCountChangePolicy _countChangePolicy =
+      ActivityCountChangePolicy();
+
   static const String kLastSeenUpdatedAtMsKey = 'last_seen_activities_at_ms';
   static const String kLastShownUpdatedAtMsKey = 'last_shown_activities_at_ms';
 
   static Future<void> _mutex = Future<void>.value();
 
+  static int _minCount(int first, int second) =>
+      first <= second ? first : second;
+
+  static int _maxCount(int first, int second) =>
+      first >= second ? first : second;
+
   static Future<T> _withMutex<T>(Future<T> Function() fn) {
     final operation = _mutex.catchError((_) {}).then((_) => fn());
-    _mutex = operation.then<void>((_) {}, onError: (_, __) {});
+    _mutex = operation.then<void>((_) {}, onError: (_, _) {});
     return operation;
   }
 
@@ -53,7 +84,7 @@ class ActivitiesNotificationStateStore {
     );
   }
 
-  Future<ActivitiesDiff> diffFromAcknowledged({
+  Future<RecordedActivitiesDiff> recordAndDiffCurrentCounts({
     required NotificationCounts currentCounts,
   }) async {
     return _withMutex(() async {
@@ -70,17 +101,14 @@ class ActivitiesNotificationStateStore {
           prefs.containsKey(_kNotes);
       if (!hasBaseline) {
         await _saveLastSeenCounts(prefs, currentCounts);
-        return ActivitiesDiff(
+        await _saveLastObservedCounts(prefs, currentCounts);
+        final diff = _countChangePolicy.diff(
           previous: currentCounts,
           current: currentCounts,
-          increasedBy: NotificationCounts(
-            submissions: 0,
-            watches: 0,
-            comments: 0,
-            favorites: 0,
-            journals: 0,
-            notes: 0,
-          ),
+        );
+        return RecordedActivitiesDiff(
+          observed: diff,
+          unacknowledged: diff,
         );
       }
 
@@ -100,23 +128,17 @@ class ActivitiesNotificationStateStore {
         notes: prevNotes,
       );
 
-      final increasedBy = NotificationCounts(
-        submissions: currentCounts.submissions > prevSubmissions
-            ? currentCounts.submissions - prevSubmissions
-            : 0,
-        watches: currentCounts.watches > prevWatches
-            ? currentCounts.watches - prevWatches
-            : 0,
-        comments: currentCounts.comments > prevComments
-            ? currentCounts.comments - prevComments
-            : 0,
-        favorites: currentCounts.favorites > prevFavorites
-            ? currentCounts.favorites - prevFavorites
-            : 0,
-        journals: currentCounts.journals > prevJournals
-            ? currentCounts.journals - prevJournals
-            : 0,
-        notes: currentCounts.notes > prevNotes ? currentCounts.notes - prevNotes : 0,
+      final previousObservedCounts = _loadPreviousObservedCounts(
+        prefs,
+        fallback: previousCounts,
+      );
+      final observedDiff = _countChangePolicy.diff(
+        previous: previousObservedCounts,
+        current: currentCounts,
+      );
+      final unacknowledgedDiff = _countChangePolicy.diff(
+        previous: previousCounts,
+        current: currentCounts,
       );
 
       await _lowerBaselineForDecreases(
@@ -124,11 +146,12 @@ class ActivitiesNotificationStateStore {
         previousCounts: previousCounts,
         currentCounts: currentCounts,
       );
+      await _lowerLastShownForCurrentCounts(prefs, currentCounts);
+      await _saveLastObservedCounts(prefs, currentCounts);
 
-      return ActivitiesDiff(
-        previous: previousCounts,
-        current: currentCounts,
-        increasedBy: increasedBy,
+      return RecordedActivitiesDiff(
+        observed: observedDiff,
+        unacknowledged: unacknowledgedDiff,
       );
     });
   }
@@ -139,7 +162,182 @@ class ActivitiesNotificationStateStore {
     return _withMutex(() async {
       final prefs = await SharedPreferences.getInstance();
       await _saveLastSeenCounts(prefs, currentCounts);
+      await _saveLastObservedCounts(prefs, currentCounts);
       await _clearLastShownNotification(prefs);
+      await _clearDeferredActivityNotification(prefs);
+    });
+  }
+
+  Future<void> acknowledgeLastShownCounts() {
+    return _withMutex(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final hasLastShownCounts = prefs.getString(_kLastShownBody) != null &&
+          prefs.containsKey(_kLastShownSubmissions) &&
+          prefs.containsKey(_kLastShownWatches) &&
+          prefs.containsKey(_kLastShownComments) &&
+          prefs.containsKey(_kLastShownFavorites) &&
+          prefs.containsKey(_kLastShownJournals) &&
+          prefs.containsKey(_kLastShownNotes);
+      if (!hasLastShownCounts) return;
+
+      final lastShownCounts = NotificationCounts(
+        submissions: prefs.getInt(_kLastShownSubmissions)!,
+        watches: prefs.getInt(_kLastShownWatches)!,
+        comments: prefs.getInt(_kLastShownComments)!,
+        favorites: prefs.getInt(_kLastShownFavorites)!,
+        journals: prefs.getInt(_kLastShownJournals)!,
+        notes: prefs.getInt(_kLastShownNotes)!,
+      );
+      final lastObservedCounts = _loadPreviousObservedCounts(
+        prefs,
+        fallback: lastShownCounts,
+      );
+      final acknowledgedCounts = NotificationCounts(
+        submissions: _maxCount(
+          prefs.getInt(_kSubmissions) ?? 0,
+          _minCount(
+            lastShownCounts.submissions,
+            lastObservedCounts.submissions,
+          ),
+        ),
+        watches: _maxCount(
+          prefs.getInt(_kWatches) ?? 0,
+          _minCount(lastShownCounts.watches, lastObservedCounts.watches),
+        ),
+        comments: _maxCount(
+          prefs.getInt(_kComments) ?? 0,
+          _minCount(lastShownCounts.comments, lastObservedCounts.comments),
+        ),
+        favorites: _maxCount(
+          prefs.getInt(_kFavorites) ?? 0,
+          _minCount(lastShownCounts.favorites, lastObservedCounts.favorites),
+        ),
+        journals: _maxCount(
+          prefs.getInt(_kJournals) ?? 0,
+          _minCount(lastShownCounts.journals, lastObservedCounts.journals),
+        ),
+        notes: _maxCount(
+          prefs.getInt(_kNotes) ?? 0,
+          _minCount(lastShownCounts.notes, lastObservedCounts.notes),
+        ),
+      );
+      await _saveLastSeenCounts(prefs, acknowledgedCounts);
+      await _clearLastShownNotification(prefs);
+      await _clearDeferredActivityNotification(prefs);
+    });
+  }
+
+  Future<void> deferActivityNotification({
+    required NotificationCounts currentCounts,
+    required NotificationCounts previousObservedCounts,
+    required String body,
+  }) {
+    return _withMutex(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kDeferredSubmissions, currentCounts.submissions);
+      await prefs.setInt(_kDeferredWatches, currentCounts.watches);
+      await prefs.setInt(_kDeferredComments, currentCounts.comments);
+      await prefs.setInt(_kDeferredFavorites, currentCounts.favorites);
+      await prefs.setInt(_kDeferredJournals, currentCounts.journals);
+      await prefs.setInt(_kDeferredNotes, currentCounts.notes);
+      await prefs.setString(_kDeferredBody, body);
+      await prefs.setInt(
+        _kDeferredUpdatedAtMs,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      await _saveLastObservedCounts(prefs, previousObservedCounts);
+    });
+  }
+
+  Future<void> acknowledgeVisibleCounts({
+    required NotificationCounts currentCounts,
+    bool acknowledgeSubmissions = false,
+    bool acknowledgeWatches = false,
+    bool acknowledgeComments = false,
+    bool acknowledgeFavorites = false,
+    bool acknowledgeJournals = false,
+    bool acknowledgeNotes = false,
+  }) async {
+    return _withMutex(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final changed = await _saveSelectedLastSeenCounts(
+        prefs,
+        currentCounts,
+        acknowledgeSubmissions: acknowledgeSubmissions,
+        acknowledgeWatches: acknowledgeWatches,
+        acknowledgeComments: acknowledgeComments,
+        acknowledgeFavorites: acknowledgeFavorites,
+        acknowledgeJournals: acknowledgeJournals,
+        acknowledgeNotes: acknowledgeNotes,
+      );
+      await _saveSelectedLastShownCounts(
+        prefs,
+        currentCounts,
+        acknowledgeSubmissions: acknowledgeSubmissions,
+        acknowledgeWatches: acknowledgeWatches,
+        acknowledgeComments: acknowledgeComments,
+        acknowledgeFavorites: acknowledgeFavorites,
+        acknowledgeJournals: acknowledgeJournals,
+        acknowledgeNotes: acknowledgeNotes,
+      );
+      if (changed) {
+        await prefs.setInt(
+          kLastSeenUpdatedAtMsKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      }
+    });
+  }
+
+  Future<void> synchronizeDisabledCounts({
+    required NotificationCounts currentCounts,
+    required bool submissionsEnabled,
+    required bool watchesEnabled,
+    required bool commentsEnabled,
+    required bool favoritesEnabled,
+    required bool journalsEnabled,
+    required bool notesEnabled,
+  }) async {
+    return _withMutex(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final changed = await _saveSelectedLastSeenCounts(
+        prefs,
+        currentCounts,
+        acknowledgeSubmissions: !submissionsEnabled,
+        acknowledgeWatches: !watchesEnabled,
+        acknowledgeComments: !commentsEnabled,
+        acknowledgeFavorites: !favoritesEnabled,
+        acknowledgeJournals: !journalsEnabled,
+        acknowledgeNotes: !notesEnabled,
+      );
+      if (changed) {
+        await prefs.setInt(
+          kLastSeenUpdatedAtMsKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      }
+      if (prefs.getString(_kLastShownBody) == null) return;
+      if (!submissionsEnabled) {
+        await prefs.setInt(_kLastShownSubmissions, currentCounts.submissions);
+      }
+      if (!watchesEnabled) {
+        await prefs.setInt(_kLastShownWatches, currentCounts.watches);
+      }
+      if (!commentsEnabled) {
+        await prefs.setInt(_kLastShownComments, currentCounts.comments);
+      }
+      if (!favoritesEnabled) {
+        await prefs.setInt(_kLastShownFavorites, currentCounts.favorites);
+      }
+      if (!journalsEnabled) {
+        await prefs.setInt(_kLastShownJournals, currentCounts.journals);
+      }
+      if (!notesEnabled) {
+        await prefs.setInt(_kLastShownNotes, currentCounts.notes);
+      }
     });
   }
 
@@ -180,33 +378,113 @@ class ActivitiesNotificationStateStore {
     );
   }
 
+  Future<bool> _saveSelectedLastSeenCounts(
+    SharedPreferences prefs,
+    NotificationCounts counts, {
+    required bool acknowledgeSubmissions,
+    required bool acknowledgeWatches,
+    required bool acknowledgeComments,
+    required bool acknowledgeFavorites,
+    required bool acknowledgeJournals,
+    required bool acknowledgeNotes,
+  }) async {
+    var changed = false;
+    if (acknowledgeSubmissions) {
+      await prefs.setInt(_kSubmissions, counts.submissions);
+      changed = true;
+    }
+    if (acknowledgeWatches) {
+      await prefs.setInt(_kWatches, counts.watches);
+      changed = true;
+    }
+    if (acknowledgeComments) {
+      await prefs.setInt(_kComments, counts.comments);
+      changed = true;
+    }
+    if (acknowledgeFavorites) {
+      await prefs.setInt(_kFavorites, counts.favorites);
+      changed = true;
+    }
+    if (acknowledgeJournals) {
+      await prefs.setInt(_kJournals, counts.journals);
+      changed = true;
+    }
+    if (acknowledgeNotes) {
+      await prefs.setInt(_kNotes, counts.notes);
+      changed = true;
+    }
+    if (changed) {
+      await prefs.setInt(_kBaselineSchemaVersion, _baselineSchemaVersion);
+    }
+    return changed;
+  }
+
+  Future<void> _saveSelectedLastShownCounts(
+    SharedPreferences prefs,
+    NotificationCounts counts, {
+    required bool acknowledgeSubmissions,
+    required bool acknowledgeWatches,
+    required bool acknowledgeComments,
+    required bool acknowledgeFavorites,
+    required bool acknowledgeJournals,
+    required bool acknowledgeNotes,
+  }) async {
+    if (prefs.getString(_kLastShownBody) == null) return;
+    if (acknowledgeSubmissions) {
+      await prefs.setInt(_kLastShownSubmissions, counts.submissions);
+    }
+    if (acknowledgeWatches) {
+      await prefs.setInt(_kLastShownWatches, counts.watches);
+    }
+    if (acknowledgeComments) {
+      await prefs.setInt(_kLastShownComments, counts.comments);
+    }
+    if (acknowledgeFavorites) {
+      await prefs.setInt(_kLastShownFavorites, counts.favorites);
+    }
+    if (acknowledgeJournals) {
+      await prefs.setInt(_kLastShownJournals, counts.journals);
+    }
+    if (acknowledgeNotes) {
+      await prefs.setInt(_kLastShownNotes, counts.notes);
+    }
+  }
+
   Future<void> _lowerBaselineForDecreases(
     SharedPreferences prefs, {
     required NotificationCounts previousCounts,
     required NotificationCounts currentCounts,
   }) async {
     bool changed = false;
-    if (currentCounts.submissions < previousCounts.submissions) {
+    final submissionsDecreased =
+        currentCounts.submissions < previousCounts.submissions;
+    final watchesDecreased = currentCounts.watches < previousCounts.watches;
+    final commentsDecreased = currentCounts.comments < previousCounts.comments;
+    final favoritesDecreased =
+        currentCounts.favorites < previousCounts.favorites;
+    final journalsDecreased = currentCounts.journals < previousCounts.journals;
+    final notesDecreased = currentCounts.notes < previousCounts.notes;
+    if (submissionsDecreased) {
       await prefs.setInt(_kSubmissions, currentCounts.submissions);
       changed = true;
     }
-    if (currentCounts.watches < previousCounts.watches) {
+    if (watchesDecreased) {
       await prefs.setInt(_kWatches, currentCounts.watches);
       changed = true;
     }
-    if (currentCounts.comments < previousCounts.comments) {
+    if (commentsDecreased) {
       await prefs.setInt(_kComments, currentCounts.comments);
       changed = true;
     }
-    if (currentCounts.favorites < previousCounts.favorites) {
+    if (favoritesDecreased) {
       await prefs.setInt(_kFavorites, currentCounts.favorites);
       changed = true;
     }
-    if (currentCounts.journals < previousCounts.journals) {
+    if (journalsDecreased) {
       await prefs.setInt(_kJournals, currentCounts.journals);
       changed = true;
     }
-    if (currentCounts.notes < previousCounts.notes) {
+    if (notesDecreased) {
       await prefs.setInt(_kNotes, currentCounts.notes);
       changed = true;
     }
@@ -216,6 +494,35 @@ class ActivitiesNotificationStateStore {
         DateTime.now().millisecondsSinceEpoch,
       );
     }
+  }
+
+  Future<void> _lowerLastShownForCurrentCounts(
+    SharedPreferences prefs,
+    NotificationCounts currentCounts,
+  ) {
+    final lastShownSubmissions =
+        prefs.getInt(_kLastShownSubmissions) ?? currentCounts.submissions;
+    final lastShownWatches =
+        prefs.getInt(_kLastShownWatches) ?? currentCounts.watches;
+    final lastShownComments =
+        prefs.getInt(_kLastShownComments) ?? currentCounts.comments;
+    final lastShownFavorites =
+        prefs.getInt(_kLastShownFavorites) ?? currentCounts.favorites;
+    final lastShownJournals =
+        prefs.getInt(_kLastShownJournals) ?? currentCounts.journals;
+    final lastShownNotes =
+        prefs.getInt(_kLastShownNotes) ?? currentCounts.notes;
+    return _saveSelectedLastShownCounts(
+      prefs,
+      currentCounts,
+      acknowledgeSubmissions:
+          currentCounts.submissions < lastShownSubmissions,
+      acknowledgeWatches: currentCounts.watches < lastShownWatches,
+      acknowledgeComments: currentCounts.comments < lastShownComments,
+      acknowledgeFavorites: currentCounts.favorites < lastShownFavorites,
+      acknowledgeJournals: currentCounts.journals < lastShownJournals,
+      acknowledgeNotes: currentCounts.notes < lastShownNotes,
+    );
   }
 
   Future<void> _clearLastShownNotification(SharedPreferences prefs) async {
@@ -229,8 +536,27 @@ class ActivitiesNotificationStateStore {
     await prefs.remove(kLastShownUpdatedAtMsKey);
   }
 
+  Future<void> _clearDeferredActivityNotification(
+    SharedPreferences prefs,
+  ) async {
+    await prefs.remove(_kDeferredSubmissions);
+    await prefs.remove(_kDeferredWatches);
+    await prefs.remove(_kDeferredComments);
+    await prefs.remove(_kDeferredFavorites);
+    await prefs.remove(_kDeferredJournals);
+    await prefs.remove(_kDeferredNotes);
+    await prefs.remove(_kDeferredBody);
+    await prefs.remove(_kDeferredUpdatedAtMs);
+  }
+
   Future<bool> areCurrentCountsLastShown({
     required NotificationCounts currentCounts,
+    required bool submissionsEnabled,
+    required bool watchesEnabled,
+    required bool commentsEnabled,
+    required bool favoritesEnabled,
+    required bool journalsEnabled,
+    required bool notesEnabled,
   }) {
     return _withMutex(() async {
       final prefs = await SharedPreferences.getInstance();
@@ -238,14 +564,78 @@ class ActivitiesNotificationStateStore {
 
       if (prefs.getString(_kLastShownBody) == null) return false;
 
-      return prefs.getInt(_kLastShownSubmissions) ==
-              currentCounts.submissions &&
-          prefs.getInt(_kLastShownWatches) == currentCounts.watches &&
-          prefs.getInt(_kLastShownComments) == currentCounts.comments &&
-          prefs.getInt(_kLastShownFavorites) == currentCounts.favorites &&
-          prefs.getInt(_kLastShownJournals) == currentCounts.journals &&
-          prefs.getInt(_kLastShownNotes) == currentCounts.notes;
+      return (!submissionsEnabled ||
+              prefs.getInt(_kLastShownSubmissions) ==
+                  currentCounts.submissions) &&
+          (!watchesEnabled ||
+              prefs.getInt(_kLastShownWatches) == currentCounts.watches) &&
+          (!commentsEnabled ||
+              prefs.getInt(_kLastShownComments) == currentCounts.comments) &&
+          (!favoritesEnabled ||
+              prefs.getInt(_kLastShownFavorites) ==
+                  currentCounts.favorites) &&
+          (!journalsEnabled ||
+              prefs.getInt(_kLastShownJournals) == currentCounts.journals) &&
+          (!notesEnabled ||
+              prefs.getInt(_kLastShownNotes) == currentCounts.notes);
     });
+  }
+
+  NotificationCounts _loadPreviousObservedCounts(
+    SharedPreferences prefs, {
+    required NotificationCounts fallback,
+  }) {
+    final hasObservedCounts =
+        prefs.getInt(_kObservedSchemaVersion) == _observedSchemaVersion &&
+            prefs.containsKey(_kObservedSubmissions) &&
+            prefs.containsKey(_kObservedWatches) &&
+            prefs.containsKey(_kObservedComments) &&
+            prefs.containsKey(_kObservedFavorites) &&
+            prefs.containsKey(_kObservedJournals) &&
+            prefs.containsKey(_kObservedNotes);
+    if (hasObservedCounts) {
+      return NotificationCounts(
+        submissions: prefs.getInt(_kObservedSubmissions)!,
+        watches: prefs.getInt(_kObservedWatches)!,
+        comments: prefs.getInt(_kObservedComments)!,
+        favorites: prefs.getInt(_kObservedFavorites)!,
+        journals: prefs.getInt(_kObservedJournals)!,
+        notes: prefs.getInt(_kObservedNotes)!,
+      );
+    }
+
+    final hasLastShownCounts = prefs.getString(_kLastShownBody) != null &&
+        prefs.containsKey(_kLastShownSubmissions) &&
+        prefs.containsKey(_kLastShownWatches) &&
+        prefs.containsKey(_kLastShownComments) &&
+        prefs.containsKey(_kLastShownFavorites) &&
+        prefs.containsKey(_kLastShownJournals) &&
+        prefs.containsKey(_kLastShownNotes);
+    if (hasLastShownCounts) {
+      return NotificationCounts(
+        submissions: prefs.getInt(_kLastShownSubmissions)!,
+        watches: prefs.getInt(_kLastShownWatches)!,
+        comments: prefs.getInt(_kLastShownComments)!,
+        favorites: prefs.getInt(_kLastShownFavorites)!,
+        journals: prefs.getInt(_kLastShownJournals)!,
+        notes: prefs.getInt(_kLastShownNotes)!,
+      );
+    }
+
+    return fallback;
+  }
+
+  Future<void> _saveLastObservedCounts(
+    SharedPreferences prefs,
+    NotificationCounts counts,
+  ) async {
+    await prefs.setInt(_kObservedSubmissions, counts.submissions);
+    await prefs.setInt(_kObservedWatches, counts.watches);
+    await prefs.setInt(_kObservedComments, counts.comments);
+    await prefs.setInt(_kObservedFavorites, counts.favorites);
+    await prefs.setInt(_kObservedJournals, counts.journals);
+    await prefs.setInt(_kObservedNotes, counts.notes);
+    await prefs.setInt(_kObservedSchemaVersion, _observedSchemaVersion);
   }
 
   Future<void> markActivityNotificationShown({
@@ -260,30 +650,17 @@ class ActivitiesNotificationStateStore {
   }) {
     return _withMutex(() async {
       final prefs = await SharedPreferences.getInstance();
-      if (acknowledgeSubmissions) {
-        await prefs.setInt(_kSubmissions, currentCounts.submissions);
-      }
-      if (acknowledgeWatches) {
-        await prefs.setInt(_kWatches, currentCounts.watches);
-      }
-      if (acknowledgeComments) {
-        await prefs.setInt(_kComments, currentCounts.comments);
-      }
-      if (acknowledgeFavorites) {
-        await prefs.setInt(_kFavorites, currentCounts.favorites);
-      }
-      if (acknowledgeJournals) {
-        await prefs.setInt(_kJournals, currentCounts.journals);
-      }
-      if (acknowledgeNotes) {
-        await prefs.setInt(_kNotes, currentCounts.notes);
-      }
-      if (acknowledgeSubmissions ||
-          acknowledgeWatches ||
-          acknowledgeComments ||
-          acknowledgeFavorites ||
-          acknowledgeJournals ||
-          acknowledgeNotes) {
+      final changed = await _saveSelectedLastSeenCounts(
+        prefs,
+        currentCounts,
+        acknowledgeSubmissions: acknowledgeSubmissions,
+        acknowledgeWatches: acknowledgeWatches,
+        acknowledgeComments: acknowledgeComments,
+        acknowledgeFavorites: acknowledgeFavorites,
+        acknowledgeJournals: acknowledgeJournals,
+        acknowledgeNotes: acknowledgeNotes,
+      );
+      if (changed) {
         await prefs.setInt(
           kLastSeenUpdatedAtMsKey,
           DateTime.now().millisecondsSinceEpoch,
@@ -300,37 +677,17 @@ class ActivitiesNotificationStateStore {
         kLastShownUpdatedAtMsKey,
         DateTime.now().millisecondsSinceEpoch,
       );
+      await _clearDeferredActivityNotification(prefs);
     });
   }
 }
 
-class ActivitiesDiff {
-  final NotificationCounts previous;
-  final NotificationCounts current;
-  final NotificationCounts increasedBy;
-
-  const ActivitiesDiff({
-    required this.previous,
-    required this.current,
-    required this.increasedBy,
+class RecordedActivitiesDiff {
+  const RecordedActivitiesDiff({
+    required this.observed,
+    required this.unacknowledged,
   });
 
-  bool get hasAnyIncrease =>
-      increasedBy.submissions > 0 ||
-      increasedBy.watches > 0 ||
-      increasedBy.comments > 0 ||
-      increasedBy.favorites > 0 ||
-      increasedBy.journals > 0 ||
-      increasedBy.notes > 0;
-
-  bool hasNonZeroPreviousIncrease(NotificationCounts enabledIncreases) {
-    return (enabledIncreases.submissions > 0 && previous.submissions > 0) ||
-        (enabledIncreases.watches > 0 && previous.watches > 0) ||
-        (enabledIncreases.comments > 0 && previous.comments > 0) ||
-        (enabledIncreases.favorites > 0 && previous.favorites > 0) ||
-        (enabledIncreases.journals > 0 && previous.journals > 0) ||
-        (enabledIncreases.notes > 0 && previous.notes > 0);
-  }
+  final ActivitiesDiff observed;
+  final ActivitiesDiff unacknowledged;
 }
-
-

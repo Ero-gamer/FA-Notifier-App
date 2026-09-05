@@ -1,14 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
-import 'package:http/http.dart' as http;
-
-import 'package:FANotifier/features/profile/domain/avatar_image_data.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
-import 'package:FANotifier/shared/fa/fa_media_auth.dart';
+import 'package:fanotifier/features/profile/domain/avatar_image_data.dart';
+import 'package:fanotifier/shared/fa/fa_default_image_loader.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/core/fa/fa_media_auth.dart';
 
 Future<AvatarImageData> fetchAvatarImageData(String imageUrl) async {
-  final response = await http.get(
+  final response = await FAHttp.getMedia(
     Uri.parse(imageUrl),
     headers: await FaMediaAuth.headersForUrl(imageUrl) ??
         {'User-Agent': FAHttp.userAgent},
@@ -28,8 +26,7 @@ Future<AvatarImageData> fetchAvatarImageData(String imageUrl) async {
 }
 
 Future<Uint8List> loadDefaultAvatarImageBytes() async {
-  final byteData = await rootBundle.load('assets/images/defaultpic.gif');
-  return byteData.buffer.asUint8List();
+  return loadFaDefaultImageBytes();
 }
 
 String avatarImageExtensionFromUrlOrContentType(

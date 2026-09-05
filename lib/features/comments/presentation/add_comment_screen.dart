@@ -1,27 +1,30 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/features/submissions/data/post_comment_service.dart';
-import 'package:FANotifier/shared/utils/bbcode_context_menu.dart';
-import 'package:FANotifier/shared/widgets/confirm_close_dialog.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import 'package:fanotifier/shared/fa/domain/submission_comment_repository.dart';
+import 'package:fanotifier/shared/utils/bbcode_context_menu.dart';
+import 'package:fanotifier/shared/widgets/confirm_close_dialog.dart';
 
 class AddCommentScreen extends StatefulWidget {
   final String submissionTitle;
   final Function(String) onSendComment;
   final String uniqueNumber;
+  final SubmissionCommentRepository? commentRepository;
 
   const AddCommentScreen({
     required this.submissionTitle,
     required this.onSendComment,
     required this.uniqueNumber,
-    Key? key,
-  }) : super(key: key);
+    this.commentRepository,
+    super.key,
+  });
 
   @override
-  _AddCommentScreenState createState() => _AddCommentScreenState();
+  State<AddCommentScreen> createState() => _AddCommentScreenState();
 }
 
 class _AddCommentScreenState extends State<AddCommentScreen> {
   final TextEditingController _commentController = TextEditingController();
-  final PostCommentService _commentService = PostCommentService();
   bool _isSending = false;
 
 
@@ -34,16 +37,16 @@ class _AddCommentScreenState extends State<AddCommentScreen> {
     });
 
     try {
-      bool success = await _commentService.submitComment(
+      final commentRepository = widget.commentRepository ??
+          context.read<SubmissionCommentRepository>();
+      bool success = await commentRepository.submitComment(
         message: commentText,
         submissionId: widget.uniqueNumber,
       );
 
+      if (!mounted) return;
       if (success) {
         widget.onSendComment(commentText);
-        Navigator.pop(context, true);
-
-
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text('Comment posted!'),
@@ -51,8 +54,8 @@ class _AddCommentScreenState extends State<AddCommentScreen> {
             duration: const Duration(seconds: 2),
           ),
         );
+        Navigator.pop(context, true);
       } else {
-
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text('Error posting comment. Please try again.'),
@@ -62,7 +65,7 @@ class _AddCommentScreenState extends State<AddCommentScreen> {
         );
       }
     } catch (e) {
-
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Error: $e'),
@@ -72,6 +75,7 @@ class _AddCommentScreenState extends State<AddCommentScreen> {
       );
     }
 
+    if (!mounted) return;
     setState(() {
       _isSending = false;
     });

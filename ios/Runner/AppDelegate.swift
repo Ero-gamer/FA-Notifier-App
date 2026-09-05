@@ -6,17 +6,129 @@ import workmanager_apple
 import BackgroundTasks
 import flutter_local_notifications
 
+private let adaptiveBackgroundTaskIdentifier = "com.blazesmoker.FANotifier.refresh"
+private let adaptiveBackgroundIntervalKey = "flutter.backgroundFetchIntervalMinutes"
+private let adaptiveBackgroundEmptyStreakKey = "flutter.backgroundFetchNoNotificationStreak"
+private let iOSBackgroundFetchIntervalMinutes = 15
+private let iOSBackgroundFetchIntervalSeconds: TimeInterval = 15 * 60
+
+private func backgroundFetchLog(_ msg: String) {
+    let line = "[AppDelegate] \(msg)"
+    NSLog("%@", line)
+    debugPrint("flutter: \(line)")
+}
+
+@discardableResult
+private func submitBackgroundFetch() throws -> Date {
+    UserDefaults.standard.set(
+        iOSBackgroundFetchIntervalMinutes,
+        forKey: adaptiveBackgroundIntervalKey
+    )
+    UserDefaults.standard.synchronize()
+    let request = BGAppRefreshTaskRequest(identifier: adaptiveBackgroundTaskIdentifier)
+    let earliestBeginDate = Date(
+        timeIntervalSinceNow: iOSBackgroundFetchIntervalSeconds
+    )
+    request.earliestBeginDate = earliestBeginDate
+    try BGTaskScheduler.shared.submit(request)
+    backgroundFetchLog(
+        "Submitted BGTask earliest at \(earliestBeginDate) " +
+        "(~\(Int(iOSBackgroundFetchIntervalSeconds))s)"
+    )
+    return earliestBeginDate
+}
+
+final class AdaptiveBackgroundFetchPlugin: NSObject, FlutterPlugin {
+    private static let executionLeaseLock = NSLock()
+    private static var executionLeaseToken: String?
+    private static var executionLeaseIssuedAt: Date?
+    private static let executionLeaseMaxAge: TimeInterval = 2 * 60
+
+    static func register(with registrar: FlutterPluginRegistrar) {
+        let channel = FlutterMethodChannel(
+            name: "app.background_fetch",
+            binaryMessenger: registrar.messenger()
+        )
+        registrar.addMethodCallDelegate(AdaptiveBackgroundFetchPlugin(), channel: channel)
+    }
+
+    func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+        switch call.method {
+        case "acquireExecution":
+            result(Self.acquireExecutionLease())
+        case "releaseExecution":
+            guard let arguments = call.arguments as? [String: Any],
+                  let token = arguments["token"] as? String
+            else {
+                result(false)
+                return
+            }
+            result(Self.releaseExecutionLease(token: token))
+        case "reschedule":
+            UserDefaults.standard.set(
+                iOSBackgroundFetchIntervalMinutes,
+                forKey: adaptiveBackgroundIntervalKey
+            )
+            UserDefaults.standard.set(0, forKey: adaptiveBackgroundEmptyStreakKey)
+            UserDefaults.standard.synchronize()
+            result(true)
+        default:
+            result(FlutterMethodNotImplemented)
+        }
+    }
+
+    private static func acquireExecutionLease() -> String? {
+        executionLeaseLock.lock()
+        defer { executionLeaseLock.unlock() }
+
+        if UserDefaults.standard.bool(forKey: "flutter.isAppActive") {
+            return nil
+        }
+        if executionLeaseToken != nil {
+            let now = Date()
+            if let issuedAt = executionLeaseIssuedAt,
+               now.timeIntervalSince(issuedAt) < executionLeaseMaxAge {
+                return nil
+            }
+            executionLeaseToken = nil
+            executionLeaseIssuedAt = nil
+        }
+
+        let token = UUID().uuidString
+        executionLeaseToken = token
+        executionLeaseIssuedAt = Date()
+        return token
+    }
+
+    private static func releaseExecutionLease(token: String) -> Bool {
+        executionLeaseLock.lock()
+        defer { executionLeaseLock.unlock() }
+
+        guard executionLeaseToken == token else { return false }
+        executionLeaseToken = nil
+        executionLeaseIssuedAt = nil
+        return true
+    }
+}
+
+func registerAdaptiveBackgroundFetchPlugin(registry: FlutterPluginRegistry) {
+    guard let registrar = registry.registrar(forPlugin: "AdaptiveBackgroundFetchPlugin") else {
+        NSLog("[AppDelegate] AdaptiveBackgroundFetchPlugin registrar unavailable")
+        return
+    }
+    AdaptiveBackgroundFetchPlugin.register(with: registrar)
+}
+
 func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
     GeneratedPluginRegistrant.register(with: registry)
+    registerAdaptiveBackgroundFetchPlugin(registry: registry)
     NSLog("[AppDelegate] Background isolate plugins registered")
 }
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
 
-    var flutterEngine: FlutterEngine?
-
-    private let backgroundTaskIdentifier = "com.blazesmoker.FANotifier.refresh"
+    private let backgroundTaskIdentifier = adaptiveBackgroundTaskIdentifier
 
     private func fLog(_ msg: String) {
         let line = "[AppDelegate] \(msg)"
@@ -29,8 +141,6 @@ func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
         UserDefaults.standard.synchronize()
     }
 
-    private var notifChannel: FlutterMethodChannel?
-    private var pendingNotificationPayload: [String: Any]?
     private var translationChannel: FlutterMethodChannel?
     private var translationHostWindow: UIWindow?
     private weak var translationPreviousKeyWindow: UIWindow?
@@ -41,69 +151,14 @@ func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
         }
     }
 
-    private func findFlutterViewController() -> FlutterViewController? {
-        if let vc = window?.rootViewController as? FlutterViewController {
-            return vc
-        }
-        if #available(iOS 13.0, *) {
-            for scene in UIApplication.shared.connectedScenes {
-                guard let windowScene = scene as? UIWindowScene else { continue }
-                for w in windowScene.windows {
-                    if let fc = w.rootViewController as? FlutterViewController {
-                        return fc
-                    }
-                    if let nav = w.rootViewController as? UINavigationController,
-                       let fc = nav.viewControllers.first(where: { $0 is FlutterViewController }) as? FlutterViewController {
-                        return fc
-                    }
-                }
-            }
-        }
-        return nil
-    }
-
-    func setupNotificationChannelIfNeeded() {
-        guard notifChannel == nil,
-              let controller = findFlutterViewController()
-        else { return }
-
-        let channel = FlutterMethodChannel(
-            name: "app.notifications",
-            binaryMessenger: controller.binaryMessenger
-        )
-        self.notifChannel = channel
-
-        channel.setMethodCallHandler { [weak self] call, result in
-            guard let self = self else { return }
-            if call.method == "notifications.ready" {
-                self.fLog("Dart confirmed notifications.ready")
-                if let pending = self.pendingNotificationPayload {
-                    self.fLog("Sending pending tapped notification to Dart")
-                    channel.invokeMethod("notificationTapped", arguments: pending)
-                    self.pendingNotificationPayload = nil
-                }
-                result(true)
-            } else {
-                result(FlutterMethodNotImplemented)
-            }
-        }
-
-        self.fLog("MethodChannel 'app.notifications' initialized")
-        if let pending = pendingNotificationPayload {
-            self.fLog("Flushing previously pending tapped notification to Dart")
-            channel.invokeMethod("notificationTapped", arguments: pending)
-            pendingNotificationPayload = nil
-        }
-    }
-
-    func setupTranslationChannelIfNeeded() {
-        guard translationChannel == nil,
-              let controller = findFlutterViewController()
-        else { return }
+    private func setupTranslationChannelIfNeeded(
+        binaryMessenger: FlutterBinaryMessenger
+    ) {
+        guard translationChannel == nil else { return }
 
         let channel = FlutterMethodChannel(
             name: "app.translation",
-            binaryMessenger: controller.binaryMessenger
+            binaryMessenger: binaryMessenger
         )
         translationChannel = channel
         self.fLog("MethodChannel 'app.translation' initialized")
@@ -261,12 +316,9 @@ func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
 
         if application.applicationState == .background {
             fLog("Background launch detected - skipping FlutterEngine.run for UI entrypoint")
+            setFlutterSharedBool(false, forKey: "isAppActive")
         }
-        GeneratedPluginRegistrant.register(with: self)
-        setupNotificationChannelIfNeeded()
-        setupTranslationChannelIfNeeded()
-        UNUserNotificationCenter.current().delegate = self
-        configurePluginRegistrantCallbacks()
+        UNUserNotificationCenter.current().delegate = self as UNUserNotificationCenterDelegate
         WorkmanagerPlugin.setPluginRegistrantCallback(registerPluginsForBackgroundIsolate)
 
         if #available(iOS 13.0, *) {
@@ -278,19 +330,14 @@ func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
             }
         }
 
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: backgroundTaskIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let self = self else { return }
-            self.fLog("===============================================")
-            self.fLog("BACKGROUND TASK TRIGGERED BY iOS (\(task.identifier))")
-            self.fLog("Time: \(Date())")
-            self.fLog("===============================================")
-            self.handleBackgroundFetch(task: task)
-        }
+        WorkmanagerPlugin.registerPeriodicTask(
+            withIdentifier: backgroundTaskIdentifier,
+            earliestBeginInSeconds: NSNumber(
+                value: iOSBackgroundFetchIntervalSeconds
+            )
+        )
 
-        scheduleBackgroundFetch()
+        scheduleBackgroundFetch(source: "didFinishLaunching")
         getPendingBackgroundTasks()
         logApproxNextFetch("didFinishLaunching")
 
@@ -300,96 +347,62 @@ func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
     }
 
-    func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    func didInitializeImplicitFlutterEngine(
+        _ engineBridge: FlutterImplicitEngineBridge
+    ) {
         configurePluginRegistrantCallbacks()
         GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    }
-
-    override func applicationDidEnterBackground(_ application: UIApplication) {
-        handleDidEnterBackground(source: "appDelegate")
-    }
-
-    override func applicationDidBecomeActive(_ application: UIApplication) {
-        handleDidBecomeActive(source: "appDelegate")
-    }
-
-    override func applicationWillResignActive(_ application: UIApplication) {
-        fLog("App will resign active")
-    }
-
-    override func applicationWillEnterForeground(_ application: UIApplication) {
-        fLog("App will enter foreground")
+        registerAdaptiveBackgroundFetchPlugin(registry: engineBridge.pluginRegistry)
+        setupTranslationChannelIfNeeded(
+            binaryMessenger: engineBridge.applicationRegistrar.messenger()
+        )
     }
 
     func handleDidEnterBackground(source: String) {
         fLog("App entering background (\(source))")
         setFlutterSharedBool(false, forKey: "isAppActive")
-        scheduleBackgroundFetch()
+        scheduleBackgroundFetch(source: "didEnterBackground:\(source)")
         logApproxNextFetch("didEnterBackground:\(source)")
     }
 
     func handleDidBecomeActive(source: String) {
         fLog("App became active (\(source))")
         setFlutterSharedBool(true, forKey: "isAppActive")
-        setupNotificationChannelIfNeeded()
-        setupTranslationChannelIfNeeded()
+        UserDefaults.standard.set(0, forKey: adaptiveBackgroundEmptyStreakKey)
+        UserDefaults.standard.set(
+            iOSBackgroundFetchIntervalMinutes,
+            forKey: adaptiveBackgroundIntervalKey
+        )
+        UserDefaults.standard.synchronize()
+        scheduleBackgroundFetch(source: "didBecomeActive:\(source)")
         getPendingBackgroundTasks()
         logApproxNextFetch("didBecomeActive:\(source)")
     }
 
-    private func handleBackgroundFetch(task: BGTask) {
-        fLog("handleBackgroundFetch started")
-        scheduleBackgroundFetch()
-        logApproxNextFetch("after handle")
-        var isTaskCompleted = false
-        let taskStartTime = Date()
-        task.expirationHandler = { [weak task] in
-            let duration = Date().timeIntervalSince(taskStartTime)
-            self.fLog("Task expiration handler called after \(duration)s")
-            if !isTaskCompleted {
-                isTaskCompleted = true
-                task?.setTaskCompleted(success: false)
-                self.fLog("Task marked as failed due to expiration")
+    private func scheduleBackgroundFetch(source: String) {
+        BGTaskScheduler.shared.getPendingTaskRequests { [weak self] requests in
+            guard let self = self else { return }
+            if requests.contains(where: {
+                $0.identifier == self.backgroundTaskIdentifier
+            }) {
+                self.fLog(
+                    "Background fetch already pending from \(source); keeping it"
+                )
+                self.logApproxNextFetch("pending:\(source)")
+                return
             }
-        }
-        if let refreshTask = task as? BGAppRefreshTask {
-            self.fLog("Task is BGAppRefreshTask, passing to WorkmanagerPlugin")
-            WorkmanagerPlugin.handlePeriodicTask(
-                identifier: backgroundTaskIdentifier,
-                task: refreshTask,
-                earliestBeginInSeconds: nil
-            )
-            DispatchQueue.global().asyncAfter(deadline: .now() + 28.0) { [weak task] in
-                if !isTaskCompleted {
-                    let duration = Date().timeIntervalSince(taskStartTime)
-                    self.fLog("Safety timeout reached after \(duration)s")
-                    isTaskCompleted = true
-                    task?.setTaskCompleted(success: false)
-                    self.fLog("Task force-completed due to timeout")
-                }
-            }
-        } else {
-            fLog("Task is not BGAppRefreshTask type")
-            task.setTaskCompleted(success: false)
-        }
-    }
-
-    private func scheduleBackgroundFetch() {
-        let request = BGAppRefreshTaskRequest(identifier: backgroundTaskIdentifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            fLog("✓ Background fetch scheduled for \(request.earliestBeginDate?.description ?? "unknown")")
-            logApproxNextFetch("after submit")
-        } catch {
-            let errorString = error.localizedDescription
-            if errorString.contains("already scheduled") {
-                fLog("ℹ️ Background task already scheduled (this is normal)")
-                logApproxNextFetch("already scheduled")
-            } else if errorString.contains("too many") {
-                fLog("⚠️ Too many tasks scheduled, will retry later")
-            } else {
-                fLog("❌ Failed to schedule: \(errorString)")
+            do {
+                let scheduledAt = try submitBackgroundFetch()
+                self.fLog(
+                    "Background fetch scheduled from \(source) with 15m " +
+                    "earliest request: \(scheduledAt)"
+                )
+                self.logApproxNextFetch("submitted:\(source)")
+            } catch {
+                self.fLog(
+                    "Failed to schedule background fetch from \(source): " +
+                    error.localizedDescription
+                )
             }
         }
     }
@@ -433,57 +446,28 @@ func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else {
+                    completionHandler()
+                    return
+                }
+                self.userNotificationCenter(
+                    center,
+                    didReceive: response,
+                    withCompletionHandler: completionHandler
+                )
+            }
+            return
+        }
+
         let content = response.notification.request.content
         fLog("Notification tapped: \(content.title) (action=\(response.actionIdentifier))")
-        let payload = makePayload(from: response)
-        if let channel = notifChannel {
-            fLog("Forwarding tap to Dart via MethodChannel")
-            channel.invokeMethod("notificationTapped", arguments: payload)
-        } else {
-            fLog("MethodChannel not ready yet – caching tapped notification")
-            pendingNotificationPayload = payload
-        }
-        completionHandler()
-    }
-
-    private func makePayload(from response: UNNotificationResponse) -> [String: Any] {
-        let content = response.notification.request.content
-        let info = stringifyUserInfo(content.userInfo)
-        var payload: [String: Any] = [
-            "id": response.notification.request.identifier,
-            "title": content.title,
-            "body": content.body,
-            "actionIdentifier": response.actionIdentifier,
-            "categoryIdentifier": content.categoryIdentifier,
-            "threadIdentifier": content.threadIdentifier,
-            "timestamp": Int(Date().timeIntervalSince1970),
-            "userInfo": info
-        ]
-        if let dartPayload = content.userInfo["payload"] as? String {
-            payload["payload"] = dartPayload
-        }
-        return payload
-    }
-
-    private func stringifyUserInfo(_ userInfo: [AnyHashable: Any]) -> [String: Any] {
-        var out: [String: Any] = [:]
-        for (k, v) in userInfo {
-            let key = String(describing: k)
-            switch v {
-            case let s as String:        out[key] = s
-            case let n as NSNumber:      out[key] = n
-            case let b as Bool:          out[key] = b
-            case let d as Double:        out[key] = d
-            case let i as Int:           out[key] = i
-            case let arr as [Any]:
-                out[key] = arr.map { String(describing: $0) }
-            case let dict as [AnyHashable: Any]:
-                out[key] = stringifyUserInfo(dict)
-            default:
-                out[key] = String(describing: v)
-            }
-        }
-        return out
+        super.userNotificationCenter(
+            center,
+            didReceive: response,
+            withCompletionHandler: completionHandler
+        )
     }
 
     #if DEBUG
@@ -491,10 +475,12 @@ func registerPluginsForBackgroundIsolate(registry: FlutterPluginRegistry) {
         fLog("TEST: Manual background fetch trigger requested")
         cancelAllBackgroundTasks()
         let request = BGAppRefreshTaskRequest(identifier: backgroundTaskIdentifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
+        request.earliestBeginDate = Date(
+            timeIntervalSinceNow: iOSBackgroundFetchIntervalSeconds
+        )
         do {
             try BGTaskScheduler.shared.submit(request)
-            fLog("TEST: Background fetch scheduled for 60 seconds from now")
+            fLog("TEST: Background fetch scheduled for 15 minutes from now")
             getPendingBackgroundTasks()
             logApproxNextFetch("testBackgroundFetch")
         } catch {

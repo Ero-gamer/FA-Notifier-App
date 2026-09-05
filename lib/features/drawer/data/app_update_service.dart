@@ -2,21 +2,38 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-class AppUpdateInfo {
-  const AppUpdateInfo({
-    required this.currentVersion,
-    required this.latestVersion,
-    required this.updateAvailable,
-    required this.currentVersionAllowed,
-  });
+import 'package:fanotifier/features/drawer/domain/app_update_info.dart';
 
-  final String currentVersion;
-  final String latestVersion;
-  final bool updateAvailable;
-  final bool currentVersionAllowed;
+export 'package:fanotifier/features/drawer/domain/app_update_info.dart';
+
+AppUpdateInfo? _cachedUpdateInfo;
+Future<AppUpdateInfo?>? _inFlightUpdateInfoFuture;
+const Duration _githubRequestTimeout = Duration(seconds: 15);
+
+Future<AppUpdateInfo?> fetchLatestAppUpdateInfo({
+  bool forceRefresh = false,
+  CancelToken? cancelToken,
+}) {
+  if (!forceRefresh && _cachedUpdateInfo != null) {
+    return Future.value(_cachedUpdateInfo);
+  }
+  if (!forceRefresh && _inFlightUpdateInfoFuture != null) {
+    return _inFlightUpdateInfoFuture!;
+  }
+
+  _inFlightUpdateInfoFuture = _fetchLatestAppUpdateInfoImpl(
+    cancelToken: cancelToken,
+  ).then((value) {
+    _cachedUpdateInfo = value;
+    _inFlightUpdateInfoFuture = null;
+    return value;
+  });
+  return _inFlightUpdateInfoFuture!;
 }
 
-Future<AppUpdateInfo?> fetchLatestAppUpdateInfo() async {
+Future<AppUpdateInfo?> _fetchLatestAppUpdateInfoImpl({
+  CancelToken? cancelToken,
+}) async {
   try {
     final info = await PackageInfo.fromPlatform();
     final current = info.version.trim();
@@ -24,8 +41,14 @@ Future<AppUpdateInfo?> fetchLatestAppUpdateInfo() async {
 
     final dio = _createGitHubDio();
     final responses = await Future.wait([
-      dio.get<Map<String, dynamic>>('/releases/latest'),
-      dio.get<Map<String, dynamic>>('/git/ref/tags/v$current'),
+      dio.get<Map<String, dynamic>>(
+        '/releases/latest',
+        cancelToken: cancelToken,
+      ),
+      dio.get<Map<String, dynamic>>(
+        '/git/ref/tags/v$current',
+        cancelToken: cancelToken,
+      ),
     ]);
     final latestResponse = responses[0];
     final currentTagResponse = responses[1];
@@ -106,6 +129,9 @@ Dio _createGitHubDio() {
   return Dio(
     BaseOptions(
       baseUrl: 'https://api.github.com/repos/Blazesmoker/FA-Notifier-App',
+      connectTimeout: _githubRequestTimeout,
+      sendTimeout: _githubRequestTimeout,
+      receiveTimeout: _githubRequestTimeout,
       headers: {
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'FA-Notifier/UpdateCheck',

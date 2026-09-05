@@ -1,43 +1,46 @@
 import 'dart:async';
-import 'package:FANotifier/features/notifications/data/NotificationNavigationProvider.dart';
-import 'package:FANotifier/features/browse/presentation/faimagegrid.dart';
-import 'package:FANotifier/features/browse/presentation/filters_screen.dart';
-import 'package:FANotifier/features/notes/presentation/notesscreen.dart';
-import 'package:FANotifier/features/notifications/presentation/notifications_screen.dart';
-import 'package:FANotifier/features/search/presentation/search_screen.dart';
-import 'package:FANotifier/features/submissions/presentation/submissions_screen.dart';
-import 'package:FANotifier/features/upload/presentation/upload_submission.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_screen.dart';
-import 'package:FANotifier/features/notifications/data/fa_activities_polling_service.dart';
-import 'package:FANotifier/features/notifications/data/fa_notification_service.dart';
-import 'package:FANotifier/features/notes/data/notes_refresh_service.dart';
-import 'package:FANotifier/features/notifications/data/notification_refresh_service.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
+import 'package:fanotifier/features/notifications/presentation/notification_navigation_provider.dart';
+import 'package:fanotifier/features/browse/presentation/faimagegrid.dart';
+import 'package:fanotifier/features/browse/presentation/filters_screen.dart';
+import 'package:fanotifier/features/notes/domain/notes_repository.dart';
+import 'package:fanotifier/features/notes/presentation/notesscreen.dart';
+import 'package:fanotifier/features/notifications/presentation/notifications_screen.dart';
+import 'package:fanotifier/features/search/presentation/search_screen.dart';
+import 'package:fanotifier/features/submissions/presentation/submissions_screen.dart';
+import 'package:fanotifier/features/submissions/presentation/submission_favorite_state_controller.dart';
+import 'package:fanotifier/features/upload/presentation/upload_submission.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_screen.dart';
+import 'package:fanotifier/shared/fa/domain/fa_activities_polling_port.dart';
+import 'package:fanotifier/features/notifications/presentation/fa_notification_service.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
 import 'package:badges/badges.dart' as badges;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:provider/provider.dart';
-import 'package:FANotifier/shared/widgets/confirm_close_dialog.dart';
-import 'package:FANotifier/shared/utils/content_rating_filters.dart';
-import 'package:FANotifier/shared/utils/external_link_launcher.dart';
-import 'package:FANotifier/features/settings/data/home_start_screen_preference.dart';
-import 'package:FANotifier/core/preferences/sfw_mode_preference.dart';
-import 'package:FANotifier/features/drawer/presentation/drawer_user_controller.dart';
-import 'package:FANotifier/app/app_theme.dart';
-import 'package:FANotifier/features/profile/domain/user_profile.dart';
-import 'package:FANotifier/features/notifications/domain/notifications.dart';
-import 'package:FANotifier/features/notifications/data/pending_navigation_store.dart';
-import 'package:FANotifier/shared/fa/fa_service.dart';
-import 'package:FANotifier/features/auth/data/startup_cloudflare_check_service.dart';
-import 'package:FANotifier/features/home/data/home_auth_cookie_service.dart';
-import 'package:FANotifier/features/home/data/home_session_preference.dart';
-import 'package:FANotifier/features/home/data/home_login_html_detector.dart';
-import 'package:FANotifier/features/auth/presentation/cloudflare_check_screen.dart';
-import 'package:FANotifier/features/drawer/domain/drawer_index.dart';
-import 'package:FANotifier/features/notifications/data/notification_settings_provider.dart';
+import 'package:fanotifier/shared/widgets/confirm_close_dialog.dart';
+import 'package:fanotifier/shared/utils/content_rating_filters.dart';
+import 'package:fanotifier/shared/utils/external_link_launcher.dart';
+import 'package:fanotifier/core/preferences/sfw_mode_preference.dart';
+import 'package:fanotifier/features/drawer/presentation/drawer_user_controller.dart';
+import 'package:fanotifier/shared/theme/app_theme.dart';
+import 'package:fanotifier/shared/fa/domain/user_profile.dart';
+import 'package:fanotifier/shared/fa/domain/notifications.dart';
+import 'package:fanotifier/features/home/domain/home_login_webview_support.dart';
+import 'package:fanotifier/features/home/domain/home_profile_repository.dart';
+import 'package:fanotifier/features/home/domain/home_session_repository.dart';
+import 'package:fanotifier/features/home/domain/home_start_screen_preference.dart';
+import 'package:fanotifier/features/home/domain/home_start_screen_preference_repository.dart';
+import 'package:fanotifier/features/auth/domain/startup_cloudflare_checker.dart';
+import 'package:fanotifier/features/auth/presentation/cloudflare_check_screen.dart';
+import 'package:fanotifier/features/drawer/domain/drawer_index.dart';
+import 'package:fanotifier/features/notifications/presentation/notification_settings_provider.dart';
+import 'package:fanotifier/features/notifications/domain/enabled_notification_items_count.dart';
+import 'package:fanotifier/core/analytics/app_analytics.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/core/preferences/privacy_settings_provider.dart';
+import 'package:fanotifier/features/settings/presentation/privacy_consent_screen.dart';
 
 import '../../auth/domain/cloudflare_check_result.dart';
 
@@ -47,26 +50,39 @@ class HomeScreen extends StatefulWidget {
   const HomeScreen({this.initialSearchQuery, super.key});
 
   @override
-  _HomeScreenState createState() => _HomeScreenState();
+  State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const AssetImage _submissionsIconImage =
+      AssetImage('assets/icons/submissions.png');
+  static Future<void> _loginWebViewLoadQueue = Future<void>.value();
+
   UserProfile? _userProfile;
   bool isLoadingProfile = true;
-  DrawerIndex drawerIndex = DrawerIndex.HOME;
+  DrawerIndex drawerIndex = DrawerIndex.home;
   int _selectedIndex = 0;
   bool isCheckingLoginStatus = true;
   bool isLoggedIn = false;
-  bool _forceNotesRefresh = false;
   bool _sfwEnabled = true;
   final SfwModePreference _sfwModePreference = SfwModePreference();
-  final HomeSessionPreference _homeSessionPreference = HomeSessionPreference();
-  final PendingNavigationStore _pendingNavigationStore =
-      PendingNavigationStore();
+  late final HomeSessionRepository _homeSessionRepository;
+  late final HomeProfileRepository _homeProfileRepository;
+  late final HomeLoginWebViewSupport _homeLoginWebViewSupport;
+  late final HomeStartScreenPreferenceRepository
+      _homeStartScreenPreferenceRepository;
+  late final StartupCloudflareChecker _startupCloudflareChecker;
+  late final FaActivitiesPollingPort _activitiesPolling;
+  late final PrivacySettingsProvider _privacySettings;
   HomeStartScreenPreference _homeStartScreenPreference =
       HomeStartScreenPreference.browse;
+  Future<void>? _homeStartPreferenceFuture;
+  bool _homeStartPreferenceLoaded = false;
   bool _didOpenStartupProfile = false;
   bool _isOpeningStartupProfile = false;
+  String? _startupHomeHtml;
+  final Set<int> _loadedHomeIndexes = <int>{};
+  bool _startupWarmupScheduled = false;
 
   bool _profileFetched = false;
 
@@ -87,14 +103,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   InAppWebViewController? _webViewController;
 
-  final String loginUrl = 'https://www.furaffinity.net/login';
-  final FaService _faService = FaService();
-  final HomeAuthCookieService _homeAuthCookieService =
-      const HomeAuthCookieService();
-  late final StartupCloudflareCheckService _startupCloudflareCheckService;
   Timer? _dataRefreshTimer;
 
-  int _unreadCount = 0;
+  final ValueNotifier<int> _unreadCount = ValueNotifier<int>(0);
   Timer? _foregroundFetchTimer;
 
   /// Initial section for NotificationsScreen.
@@ -110,26 +121,39 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Gate login SnackBar to only show once per real login
   bool _loginSnackShownThisRun = false;
+  bool _pendingLoginSnack = false;
 
   @override
   void initState() {
     super.initState();
-    _startupCloudflareCheckService =
-        const StartupCloudflareCheckService();
+    _homeSessionRepository = context.read<HomeSessionRepository>();
+    _homeProfileRepository = context.read<HomeProfileRepository>();
+    _homeLoginWebViewSupport = context.read<HomeLoginWebViewSupport>();
+    _homeStartScreenPreferenceRepository =
+        context.read<HomeStartScreenPreferenceRepository>();
+    _startupCloudflareChecker = context.read<StartupCloudflareChecker>();
+    _activitiesPolling = context.read<FaActivitiesPollingPort>();
+    _privacySettings = context.read<PrivacySettingsProvider>();
     _navProvider =
         Provider.of<NotificationNavigationProvider>(context, listen: false);
     _navProvider.addListener(_handleNavProviderChange);
 
-    _loadHomeStartScreenPreference();
+    _homeStartPreferenceFuture = _loadHomeStartScreenPreference();
     _initializeAndLoadLoginState();
-    _handlePendingNavigation();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _logSelectedHomeScreen();
       if (widget.initialSearchQuery != null &&
           widget.initialSearchQuery!.isNotEmpty) {
         _triggerSearch(widget.initialSearchQuery!);
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    unawaited(precacheImage(_submissionsIconImage, context));
   }
 
   @override
@@ -139,6 +163,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _elementCheckTimer?.cancel();
     _webViewController = null;
     filterOptionsNotifier.dispose();
+    _unreadCount.dispose();
     _navProvider.removeListener(_handleNavProviderChange);
     super.dispose();
   }
@@ -152,12 +177,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() {
       _selectedIndex = next;
-      if (next == 4) _forceNotesRefresh = true;
+      _loadedHomeIndexes.add(next);
     });
+    _logSelectedHomeScreen();
   }
 
   Future<void> _loadHomeStartScreenPreference() async {
-    final preference = await loadHomeStartScreenPreference();
+    final preference = await _homeStartScreenPreferenceRepository.load();
     if (!mounted) {
       return;
     }
@@ -168,53 +194,22 @@ class _HomeScreenState extends State<HomeScreen> {
           _selectedIndex == 0) {
         _selectedIndex = 2;
       }
+      _loadedHomeIndexes.add(_selectedIndex);
+      _homeStartPreferenceLoaded = true;
     });
 
     _maybeOpenStartupProfile();
-  }
-
-  Future<void> _handlePendingNavigation() async {
-    if (!mounted) return;
-    final String? pendingPayload =
-        await _pendingNavigationStore.loadPayload(reload: true);
-    if (pendingPayload == null) return;
-    if (pendingPayload.isEmpty) {
-      await _pendingNavigationStore.clearPayload();
-      return;
-    }
-
-    final bool isNotes = pendingPayload.startsWith('note_') ||
-        pendingPayload.contains('DrawerIndex.Notes') ||
-        pendingPayload == 'note_native';
-    final bool isActivities = pendingPayload.startsWith('activity_') ||
-        pendingPayload.startsWith('fa_activity_') ||
-        pendingPayload.contains('DrawerIndex.Notifications') ||
-        pendingPayload == 'activity_native';
-
-    if (isNotes) {
-      _navProvider.setTargetIndex(4);
-      setState(
-          () => _forceNotesRefresh = true);
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        NotesRefreshService().triggerRefresh();
-        debugPrint("NOTES REFRESH TRIGGERED_home_postframe");
-      });
-    } else if (isActivities) {
-      _navProvider.setTargetIndex(3);
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        NotificationRefreshService().triggerRefresh();
-        debugPrint("ACTIVITIES REFRESH TRIGGERED_home_postframe");
-      });
-    }
-
-    await _pendingNavigationStore.clearPayload();
+    _logSelectedHomeScreen();
   }
 
   Future<void> _initializeAndLoadLoginState() async {
+    await _privacySettings.load();
     await _loadSfwEnabled();
     await _loadLoginState();
+    await (_homeStartPreferenceFuture ?? Future<void>.value());
+    if (isLoggedIn) {
+      await _loadCachedUserProfile();
+    }
     final canProceed = await _runStartupCloudflareCheck();
     if (!canProceed) {
       setState(() {
@@ -226,15 +221,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (isLoggedIn) {
       await _setCookiesFromPrefs();
-      _startActivitiesPolling(triggerImmediate: true);
+      _startActivitiesPolling(triggerImmediate: false);
 
       setState(() {
         isCheckingLoginStatus = false;
       });
 
       if (!_profileFetched) {
-        await _fetchUserProfile();
         _profileFetched = true;
+        final profileFuture = _fetchUserProfile();
+        if (_homeStartScreenPreference == HomeStartScreenPreference.profile &&
+            _userProfile == null) {
+          await profileFuture;
+        } else {
+          unawaited(profileFuture);
+        }
       }
     } else {
       setState(() {
@@ -244,8 +245,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<bool> _runStartupCloudflareCheck() async {
-    final needsChallenge = await _startupCloudflareCheckService.needsChallenge();
-    if (!needsChallenge) {
+    final check = await _startupCloudflareChecker.checkHome();
+    _startupHomeHtml = isLoggedIn ? check.homeHtml : null;
+    if (!check.needsChallenge) {
       return true;
     }
     if (!mounted) {
@@ -258,6 +260,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final result = await Navigator.of(context).push<CloudflareCheckResult>(
       MaterialPageRoute<CloudflareCheckResult>(
+        settings:
+            const AnalyticsRouteSettings(AppScreens.cloudflareCheck),
         builder: (_) => const CloudflareCheckScreen(),
       ),
     );
@@ -267,9 +271,9 @@ class _HomeScreenState extends State<HomeScreen> {
   void _startActivitiesPolling({required bool triggerImmediate}) {
     try {
       final svc = Provider.of<FANotificationService>(context, listen: false);
-      FaActivitiesPollingService().start(faNotificationService: svc);
+      _activitiesPolling.start(faNotificationService: svc);
       if (triggerImmediate) {
-        unawaited(FaActivitiesPollingService().triggerNow(
+        unawaited(_activitiesPolling.triggerNow(
           resetTimer: true,
           source: 'login_established',
         ));
@@ -277,17 +281,37 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
+  Future<void> _loadCachedUserProfile() async {
+    final cachedProfile = await _homeSessionRepository.loadCachedUserProfile();
+    if (!mounted || cachedProfile == null) return;
+    setState(() {
+      _userProfile = cachedProfile;
+      isLoadingProfile = false;
+    });
+    _maybeOpenStartupProfile();
+  }
+
   Future<void> _fetchUserProfile() async {
     try {
-      UserProfile? profile =
-          await _faService.fetchUserProfile(context: context);
+      final startupHomeHtml = _startupHomeHtml;
+      _startupHomeHtml = null;
+      UserProfile? profile = await _homeProfileRepository.fetchUserProfile(
+        homeHtml: startupHomeHtml,
+      );
+      if (profile != null) {
+        await _homeSessionRepository.saveCachedUserProfile(profile);
+      }
+      if (!mounted) return;
       setState(() {
-        _userProfile = profile;
+        if (profile != null) {
+          _userProfile = profile;
+        }
         isLoadingProfile = false;
       });
       _maybeOpenStartupProfile();
     } catch (e) {
       debugPrint("Error fetching user profile: $e");
+      if (!mounted) return;
       setState(() {
         isLoadingProfile = false;
       });
@@ -295,11 +319,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _saveLoginState(bool value) async {
-    await _homeSessionPreference.saveIsLoggedIn(value);
+    await _homeSessionRepository.saveIsLoggedIn(value);
   }
 
   Future<void> _loadLoginState() async {
-    bool savedLoginState = await _homeSessionPreference.loadIsLoggedIn();
+    bool savedLoginState = await _homeSessionRepository.loadIsLoggedIn();
     setState(() {
       isLoggedIn = savedLoginState;
       if (!savedLoginState) {
@@ -322,29 +346,24 @@ class _HomeScreenState extends State<HomeScreen> {
   void openNotificationsWithSection(String section) {
     setState(() {
       _selectedIndex = 3;
+      _loadedHomeIndexes.add(3);
       _notificationsInitialSection = section;
     });
+    appAnalytics.logScreen(AppScreens.notificationSection(section));
   }
 
   int _getNotificationsEnabledSum(
     NotificationSettingsProvider settings,
     FANotificationService faNotificationService,
   ) {
-    int visible = 0;
-    for (final section in faNotificationService.sections) {
-      final title = section.title;
-      final n = section.items.length;
-      if (title.contains('Watches') && settings.watchersEnabled) visible += n;
-      if (title.contains('Journals') && settings.journalsEnabled) visible += n;
-      if (title.contains('Submission Comments') && settings.commentsEnabled)
-        visible += n;
-      if (title.contains('Journal Comments') && settings.commentsEnabled)
-        visible += n;
-      if (title.contains('Favorites') && settings.favoritesEnabled)
-        visible += n;
-      if (title.contains('Shouts') && settings.shoutsEnabled) visible += n;
-    }
-    return visible;
+    return enabledNotificationItemsCount(
+      sections: faNotificationService.sections,
+      watchersEnabled: settings.watchersEnabled,
+      journalsEnabled: settings.journalsEnabled,
+      commentsEnabled: settings.commentsEnabled,
+      favoritesEnabled: settings.favoritesEnabled,
+      shoutsEnabled: settings.shoutsEnabled,
+    );
   }
 
   void _onNotificationsUpdated(Notifications _) {
@@ -361,10 +380,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() {
       _selectedIndex = index;
+      _loadedHomeIndexes.add(index);
       if (index != 3) {
         _notificationsInitialSection = null;
       }
     });
+    _logSelectedHomeScreen();
+  }
+
+  void _logSelectedHomeScreen() {
+    final screen = switch (_selectedIndex) {
+      0 => isLoggedIn ? AppScreens.browse : AppScreens.login,
+      1 => AppScreens.search,
+      2 => AppScreens.submissions,
+      3 => AppScreens.notifications,
+      4 => AppScreens.notesInbox,
+      _ => AppScreens.browse,
+    };
+    appAnalytics.logScreen(screen);
   }
 
   Future<void> _scrollToTopForIndex(int index) async {
@@ -389,11 +422,13 @@ class _HomeScreenState extends State<HomeScreen> {
   void _triggerSearch(String query) {
     setState(() {
       _selectedIndex = 1;
+      _loadedHomeIndexes.add(1);
     });
+    _logSelectedHomeScreen();
   }
 
   void _onNoteCounterTap() {
-    _changeIndex(DrawerIndex.Notes);
+    _changeIndex(DrawerIndex.notes);
   }
 
   bool get _shouldHoldForStartupProfile {
@@ -403,44 +438,31 @@ class _HomeScreenState extends State<HomeScreen> {
       return false;
     }
 
-    if (_isOpeningStartupProfile) {
-      return true;
-    }
-
     if (_didOpenStartupProfile) {
       return false;
     }
 
-    if (isLoadingProfile || _userProfile == null) {
-      return true;
-    }
-
-    return _userProfile!.profileImageUrl.isNotEmpty;
+    final profile = _userProfile;
+    return profile == null || userProfileRouteNickname(profile) == null;
   }
 
   void _maybeOpenStartupProfile() {
     if (!mounted ||
         _isOpeningStartupProfile ||
         _didOpenStartupProfile ||
+        !_privacySettings.consentShown ||
         _homeStartScreenPreference != HomeStartScreenPreference.profile ||
         _selectedIndex != 0) {
       return;
     }
 
     final profile = _userProfile;
-    if (profile == null || profile.profileImageUrl.isEmpty) {
+    if (profile == null) {
       return;
     }
 
-    final String imageUrl = profile.profileImageUrl;
-    final String filename = imageUrl.split('/').last;
-    final String nickname = filename.contains('.')
-        ? filename.substring(
-            0,
-            filename.lastIndexOf('.'),
-          )
-        : filename;
-    final String lowercaseNickname = nickname.toLowerCase();
+    final lowercaseNickname = userProfileRouteNickname(profile);
+    if (lowercaseNickname == null) return;
     debugPrint("Extracted nickname: $lowercaseNickname");
 
     setState(() {
@@ -470,7 +492,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildWebView() {
     return InAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri(loginUrl)),
+      initialData: InAppWebViewInitialData(
+        data: _homeLoginWebViewSupport.assets.initialHtml,
+        baseUrl: WebUri('about:blank'),
+      ),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
         useShouldOverrideUrlLoading: true,
@@ -479,12 +504,13 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       onWebViewCreated: (InAppWebViewController controller) {
         _webViewController = controller;
+        unawaited(_loadInitialLoginUrl(controller));
       },
       onLoadStart: (InAppWebViewController controller, WebUri? url) async {
         debugPrint(
             'WebView Loading Started: ${url?.toString() ?? "Unknown URL"}');
         _cancelStabilityTimer();
-        if (url?.toString().startsWith(loginUrl) == true) {
+        if (_homeLoginWebViewSupport.isLoginUrl(url?.toString())) {
           await _injectLoginCss();
         }
       },
@@ -500,24 +526,24 @@ class _HomeScreenState extends State<HomeScreen> {
       onLoadStop: (controller, url) async {
         final pageUrl = url?.toString() ?? '';
         debugPrint('Load stopped at: $pageUrl');
-        if (url?.toString().startsWith(loginUrl) == true) {
+        if (_homeLoginWebViewSupport.isLoginUrl(url?.toString())) {
           await _injectLoginCss();
         }
 
-        if (pageUrl.startsWith("https://www.furaffinity.net/") ||
-            pageUrl == "https://www.furaffinity.net") {
-          if (await _homeAuthCookieService.hasWebViewAuthCookie()) {
-            await _homeAuthCookieService.saveCookiesFromWebView();
+        if (_homeLoginWebViewSupport.isAuthenticatedHomeUrl(pageUrl)) {
+          if (await _homeSessionRepository.hasWebViewAuthCookie()) {
+            await _homeSessionRepository.saveCookiesFromWebView();
 
             // Read previous login state BEFORE we set true
-            final wasLoggedIn = await _homeSessionPreference.loadIsLoggedIn();
+            final wasLoggedIn =
+                await _homeSessionRepository.loadIsLoggedIn();
 
             await _saveLoginState(true);
             setState(() {
               isLoggedIn = true;
               _webViewController = null;
             });
-            _startActivitiesPolling(triggerImmediate: true);
+            _startActivitiesPolling(triggerImmediate: false);
 
             await _setSfwCookieToNSFW();
 
@@ -525,18 +551,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
             if (!_profileFetched) {
               _profileFetched = true;
-              await _fetchUserProfile();
+              unawaited(_fetchUserProfile());
             }
 
             if (!wasLoggedIn && !_loginSnackShownThisRun && mounted) {
               _loginSnackShownThisRun = true;
-              ScaffoldMessenger.of(context).clearSnackBars();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Logged in successfully!'),
-                  backgroundColor: Colors.green,
-                ),
-              );
+              if (_privacySettings.loaded && !_privacySettings.consentShown) {
+                _pendingLoginSnack = true;
+              } else {
+                _showLoginSuccessSnackBar();
+              }
             }
           } else {
             if (!isLoggedIn) {
@@ -550,16 +574,14 @@ class _HomeScreenState extends State<HomeScreen> {
       shouldOverrideUrlLoading: (controller, navigationAction) async {
         var uri = navigationAction.request.url;
         debugPrint("Navigating to: $uri");
-        const String passwordRecoveryPath = '/lostpw/';
-        if (uri != null &&
-            uri.host.contains('furaffinity.net') &&
-            uri.path.contains(passwordRecoveryPath)) {
+        if (_homeLoginWebViewSupport.isPasswordRecoveryUrl(uri)) {
           debugPrint("Password recovery URL detected.");
-          if (await tryLaunchExternalUri(uri)) {
+          if (await tryLaunchExternalUri(uri!)) {
             debugPrint('Opened Password Recovery in external browser.');
             return NavigationActionPolicy.CANCEL;
           } else {
             debugPrint('Could not launch $uri');
+            if (!mounted) return NavigationActionPolicy.CANCEL;
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                   content: Text('Could not open link. Please try again.')),
@@ -574,6 +596,22 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _loadInitialLoginUrl(InAppWebViewController controller) {
+    final next = _loginWebViewLoadQueue.catchError((_) {}).then((_) async {
+      final loadSlot =
+          await _homeLoginWebViewSupport.waitForAvailableLoadSlot();
+      if (!mounted || isLoggedIn || _webViewController != controller) {
+        return;
+      }
+      await loadSlot.recordLoadStart();
+      await controller.loadUrl(
+        urlRequest: URLRequest(url: WebUri(_homeLoginWebViewSupport.loginUrl)),
+      );
+    });
+    _loginWebViewLoadQueue = next.catchError((_) {});
+    return next;
+  }
+
   void _startElementStabilityCheck() {
     _cancelStabilityTimer();
     _elementCheckTimer =
@@ -581,9 +619,12 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_webViewController == null) return;
 
       String? html = await _webViewController!
-          .evaluateJavascript(source: "document.documentElement.outerHTML;");
+          .evaluateJavascript(
+            source: _homeLoginWebViewSupport.assets.outerHtmlScript,
+          );
 
-      final elementFound = hasLoggedInHomeElement(html);
+      final elementFound =
+          _homeLoginWebViewSupport.hasLoggedInHomeElement(html);
 
       if (elementFound) {
         if (_firstTimeElementFound == null) {
@@ -597,28 +638,27 @@ class _HomeScreenState extends State<HomeScreen> {
             });
             _cancelStabilityTimer();
 
-            await _homeAuthCookieService.saveCookiesFromWebView();
+            await _homeSessionRepository.saveCookiesFromWebView();
 
-            final wasLoggedIn = await _homeSessionPreference.loadIsLoggedIn();
+            final wasLoggedIn =
+                await _homeSessionRepository.loadIsLoggedIn();
 
             await _saveLoginState(true);
-            _startActivitiesPolling(triggerImmediate: true);
+            _startActivitiesPolling(triggerImmediate: false);
             await _setSfwCookieToNSFW();
 
             if (!_profileFetched) {
               _profileFetched = true;
-              await _fetchUserProfile();
+              unawaited(_fetchUserProfile());
             }
 
             if (!wasLoggedIn && !_loginSnackShownThisRun && mounted) {
               _loginSnackShownThisRun = true;
-              ScaffoldMessenger.of(context).clearSnackBars();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Logged in successfully!'),
-                  backgroundColor: Colors.green,
-                ),
-              );
+              if (_privacySettings.loaded && !_privacySettings.consentShown) {
+                _pendingLoginSnack = true;
+              } else {
+                _showLoginSuccessSnackBar();
+              }
             }
           }
         }
@@ -634,14 +674,91 @@ class _HomeScreenState extends State<HomeScreen> {
     _firstTimeElementFound = null;
   }
 
+  void _showLoginSuccessSnackBar() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Logged in successfully!'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+
+  void _flushPendingLoginSnack() {
+    if (!mounted || !_pendingLoginSnack) return;
+    _pendingLoginSnack = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _showLoginSuccessSnackBar();
+    });
+  }
+
+  void _scheduleStartupWarmup() {
+    if (_startupWarmupScheduled || !isLoggedIn || !_homeStartPreferenceLoaded) {
+      return;
+    }
+    _startupWarmupScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_warmStartupScreens());
+    });
+  }
+
+  Future<void> _warmStartupScreens() async {
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (!mounted || !isLoggedIn) return;
+
+    await _activitiesPolling.triggerNow(
+      resetTimer: true,
+      source: 'startup_warmup',
+    );
+
+    final order = <int>[
+      _selectedIndex,
+      0,
+      2,
+      4,
+      3,
+    ];
+    final seen = <int>{};
+    for (final index in order) {
+      if (!seen.add(index)) continue;
+      if (!mounted || !isLoggedIn) return;
+      if (!_loadedHomeIndexes.contains(index)) {
+        setState(() {
+          _loadedHomeIndexes.add(index);
+        });
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+    }
+  }
+
   Widget _buildMainAppScreen(BuildContext context) {
-    if (_shouldHoldForStartupProfile ||
-        isLoadingProfile ||
-        _userProfile == null) {
+    if (!_homeStartPreferenceLoaded || !_privacySettings.loaded) {
       return const Center(
           child: PulsatingLoadingIndicator(
               size: 108.0, assetPath: 'assets/icons/fathemed.png'));
     }
+    if (!_privacySettings.consentShown) {
+      return PrivacyConsentScreen(
+        onCompleted: () {
+          if (!mounted) return;
+          setState(() {});
+          _flushPendingLoginSnack();
+        },
+      );
+    }
+    if (_shouldHoldForStartupProfile) {
+      return const Center(
+          child: PulsatingLoadingIndicator(
+              size: 108.0, assetPath: 'assets/icons/fathemed.png'));
+    }
+    _scheduleStartupWarmup();
+    final userProfile = _userProfile ??
+        UserProfile(
+          username: 'Username',
+          profileImageUrl: '',
+        );
     return DrawerUserController(
       key: _drawerKey,
       screenIndex: drawerIndex,
@@ -651,151 +768,179 @@ class _HomeScreenState extends State<HomeScreen> {
       },
       screenView: _buildSelectedScreen(),
       onLogout: _logout,
-      userProfile: _userProfile!,
+      userProfile: userProfile,
       onNoteCounterTap: _onNoteCounterTap,
       onNotesCountChanged: (int count) {
-        setState(() {
-          _unreadCount = count;
-        });
+        if (!mounted) return;
+        _unreadCount.value = count;
       },
       onNotificationsUpdated: _onNotificationsUpdated,
       onBadgeTap: openNotificationsWithSection,
+      onUserProfileChanged: () {
+        unawaited(_fetchUserProfile());
+      },
+      isUserProfileLoading: isLoadingProfile,
       enableSwipe: _selectedIndex != 9,
     );
   }
 
   Future<void> _setCookiesFromPrefs() async {
-    await _homeAuthCookieService.setStoredCookies();
+    await _homeSessionRepository.setStoredCookies();
+  }
+
+  Widget _buildHomeStackChild(int index, Widget Function() builder) {
+    if (index == _selectedIndex || _loadedHomeIndexes.contains(index)) {
+      return builder();
+    }
+    return const SizedBox.shrink();
   }
 
   Widget _buildSelectedScreen() {
-    bool shouldForceRefresh = _forceNotesRefresh;
-    if (_forceNotesRefresh && _selectedIndex == 4) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          setState(() {
-            _forceNotesRefresh = false;
-          });
-        }
-      });
-    }
     return IndexedStack(
       index: _selectedIndex,
       children: [
-        // 0: Browse
-        Scaffold(
-          appBar: AppBar(
-            title: const Text('Browse'),
-            centerTitle: true,
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: IconButton(
-                  icon: const Icon(Icons.filter_list),
-                  onPressed: () async {
-                    final updatedFilters =
-                        await Navigator.push<Map<String, String>>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => FiltersScreen(
-                          selectedFilters: browseFilters,
-                          sfwEnabled: _sfwEnabled,
+        _buildHomeStackChild(
+          0,
+          () => Scaffold(
+            appBar: AppBar(
+              title: const Text('Browse'),
+              centerTitle: true,
+              actions: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: IconButton(
+                    icon: const Icon(Icons.filter_list),
+                    onPressed: () async {
+                      final updatedFilters =
+                          await Navigator.push<Map<String, String>>(
+                        context,
+                        MaterialPageRoute(
+                          settings: const AnalyticsRouteSettings(
+                            AppScreens.browseFilters,
+                          ),
+                          builder: (context) => FiltersScreen(
+                            selectedFilters: browseFilters,
+                            sfwEnabled: _sfwEnabled,
+                          ),
                         ),
-                      ),
-                    );
-                    if (updatedFilters != null) {
-                      setState(() {
-                        browseFilters =
-                            ContentRatingFilters.normalizeBrowseFilters(
-                          updatedFilters,
-                          sfwEnabled: _sfwEnabled,
-                        );
-                      });
-                    }
-                  },
+                      );
+                      if (updatedFilters != null) {
+                        setState(() {
+                          browseFilters =
+                              ContentRatingFilters.normalizeBrowseFilters(
+                            updatedFilters,
+                            sfwEnabled: _sfwEnabled,
+                          );
+                        });
+                      }
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
+            body: FAImageGrid(
+              key: _browseKey,
+              selectedFilters: browseFilters,
+            ),
           ),
-          body: FAImageGrid(
-            key: _browseKey,
-            selectedFilters: browseFilters,
+        ),
+        _buildHomeStackChild(
+          1,
+          () => SearchScreen(
+            key: _searchKey,
+            searchFilters: searchFilters,
+            sfwEnabled: _sfwEnabled,
+            onFilterUpdated: (updatedSearchFilters) {
+              setState(() {
+                searchFilters = ContentRatingFilters.normalizeSearchFilters(
+                  updatedSearchFilters,
+                  sfwEnabled: _sfwEnabled,
+                );
+              });
+            },
           ),
         ),
-        // 1: Search
-        SearchScreen(
-          key: _searchKey,
-          searchFilters: searchFilters,
-          sfwEnabled: _sfwEnabled,
-          onFilterUpdated: (updatedSearchFilters) {
-            setState(() {
-              searchFilters = ContentRatingFilters.normalizeSearchFilters(
-                updatedSearchFilters,
-                sfwEnabled: _sfwEnabled,
-              );
-            });
-          },
+        _buildHomeStackChild(
+          2,
+          () => SubmissionsScreen(
+            key: _submissionsKey,
+            isActive: _selectedIndex == 2,
+          ),
         ),
-        // 2: Submissions
-        SubmissionsScreen(key: _submissionsKey),
-        // 3: Notifications
-        NotificationsScreen(
-          drawerKey: _drawerKey,
-          key: ValueKey(_notificationsInitialSection),
-          initialSection: _notificationsInitialSection,
+        _buildHomeStackChild(
+          3,
+          () => NotificationsScreen(
+            drawerKey: _drawerKey,
+            key: ValueKey(_notificationsInitialSection),
+            initialSection: _notificationsInitialSection,
+          ),
         ),
-        // 4: Notes
-        NotesScreen(
-          drawerKey: _drawerKey,
-          forceRefresh: shouldForceRefresh,
-          key: _notesKey,
+        _buildHomeStackChild(
+          4,
+          () => NotesScreen(
+            drawerKey: _drawerKey,
+            repositoryFactory: context.read<NotesRepositoryFactory>(),
+            key: _notesKey,
+          ),
         ),
       ],
     );
   }
 
   void _changeIndex(DrawerIndex indexScreen) {
-    if (indexScreen == DrawerIndex.Upload) {
+    if (indexScreen == DrawerIndex.upload) {
       setState(() {
         drawerIndex = indexScreen;
       });
       Navigator.push(
         context,
-        MaterialPageRoute(builder: (context) => const UploadSubmissionScreen()),
+        MaterialPageRoute(
+          settings:
+              const AnalyticsRouteSettings(AppScreens.uploadSubmission),
+          builder: (context) => const UploadSubmissionScreen(),
+        ),
       ).then((_) {
         if (!mounted) return;
         setState(() {
-          drawerIndex = DrawerIndex.HOME;
+          drawerIndex = DrawerIndex.home;
           _selectedIndex = 0;
+          _loadedHomeIndexes.add(0);
         });
+        _logSelectedHomeScreen();
       });
     } else {
       setState(() {
         drawerIndex = indexScreen;
         switch (indexScreen) {
-          case DrawerIndex.HOME:
+          case DrawerIndex.home:
             _selectedIndex = 0;
+            _loadedHomeIndexes.add(0);
             break;
-          case DrawerIndex.Submissions:
+          case DrawerIndex.submissions:
             _selectedIndex = 2;
+            _loadedHomeIndexes.add(2);
             _submissionsKey.currentState?.refreshSubmissionsManually();
             break;
-          case DrawerIndex.Notes:
+          case DrawerIndex.notes:
             _selectedIndex = 4;
+            _loadedHomeIndexes.add(4);
             break;
-          case DrawerIndex.Notifications:
+          case DrawerIndex.notifications:
             _selectedIndex = 3;
+            _loadedHomeIndexes.add(3);
             break;
           default:
             debugPrint("Unhandled DrawerIndex: $indexScreen");
             _selectedIndex = 0;
+            _loadedHomeIndexes.add(0);
             break;
         }
       });
-      if (drawerIndex != DrawerIndex.HOME) {
+      _logSelectedHomeScreen();
+      if (drawerIndex != DrawerIndex.home) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           setState(() {
-            drawerIndex = DrawerIndex.HOME;
+            drawerIndex = DrawerIndex.home;
           });
         });
       }
@@ -812,29 +957,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     try {
-      FaActivitiesPollingService().stop();
-      await _homeAuthCookieService.clearWebViewCookies();
-      debugPrint('[Logout] All cookies deleted.');
+      _activitiesPolling.stop();
+      context.read<SubmissionFavoriteStateController>().clear();
+      await _homeSessionRepository.clearLocalSession();
 
-      await _homeAuthCookieService.clearStoredCookies();
-      debugPrint('[Logout] FlutterSecureStorage cleared.');
-
-      await _homeSessionPreference.clearAll();
-
-      await DefaultCacheManager().emptyCache();
-      debugPrint('[Logout] Image cache cleared.');
-
+      if (!mounted) return;
       final faNotificationService =
           Provider.of<FANotificationService>(context, listen: false);
       faNotificationService.clearAllNotifications();
+      _unreadCount.value = 0;
 
       setState(() {
         isLoggedIn = false;
         _userProfile = null;
-        _unreadCount = 0;
         isLoadingProfile = false;
-        drawerIndex = DrawerIndex.HOME;
+        drawerIndex = DrawerIndex.home;
         _selectedIndex = 0;
+        _loadedHomeIndexes
+          ..clear()
+          ..add(0);
+        _startupWarmupScheduled = false;
+        _homeStartPreferenceLoaded = true;
         _didOpenStartupProfile = false;
         _isOpeningStartupProfile = false;
       });
@@ -852,6 +995,7 @@ class _HomeScreenState extends State<HomeScreen> {
         const SnackBar(content: Text('Logged out successfully')),
       );
     } catch (e) {
+      if (!mounted) return;
       Navigator.of(context).pop();
       debugPrint('[Logout] Error: $e');
       ScaffoldMessenger.of(context).showSnackBar(
@@ -862,48 +1006,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _injectLoginCss() async {
     await _webViewController?.injectCSSCode(
-      source: '''
-      /* Minimal CSS to hide some FA elements on login page */
-      .mobile-navigation,
-      nav#ddmenu,
-      .news-block,
-      .leaderboardAd,
-      .mobile-notification-bar,
-      .footerAds,
-      .floatleft,
-      .submenu-trigger,
-      .banner-svg,
-      .message-bar-desktop,
-      .notification-container,
-      .dropdown,
-      #main-window > nav,
-      #main-window > .message-bar-desktop,
-      #main-window > .news-block,
-      #footer .auto_link.footer-links,
-      #footer .footerAds__slot,
-      #footer .footerAds__column {
-        display: none !important;
-      }
-
-      /* Center username, password, and login button */
-      section.login-page .section-body {
-        text-align: center !important;
-      }
-
-      section.login-page .section-body input[type="text"],
-      section.login-page .section-body input[type="password"],
-      section.login-page .section-body input[type="submit"] {
-        display: block !important;
-        margin: 0 auto !important;
-        margin-bottom: 10px !important;
-        max-width: 300px;
-      }
-    ''',
+      source: _homeLoginWebViewSupport.assets.css,
     );
   }
 
   Future<void> _setSfwCookieToNSFW() async {
-    await _homeAuthCookieService.setSfwCookieToNsfw();
+    await _homeSessionRepository.setSfwCookieToNsfw();
   }
 
   Future<void> _onRequestCloseApp() async {
@@ -923,6 +1031,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Consumer2<NotificationSettingsProvider, FANotificationService>(
+      child: isLoggedIn ? _buildMainAppScreen(context) : _buildWebView(),
       builder: (context, settings, faNotificationService, child) {
         return PopScope(
           canPop: false,
@@ -939,10 +1048,13 @@ class _HomeScreenState extends State<HomeScreen> {
             _onRequestCloseApp();
           },
           child: Scaffold(
-            body: isLoggedIn ? _buildMainAppScreen(context) : _buildWebView(),
-            bottomNavigationBar: _shouldHoldForStartupProfile
-                ? null
-                : Column(
+            body: child,
+            bottomNavigationBar:
+                _shouldHoldForStartupProfile || !_privacySettings.consentShown
+                    ? null
+                    : ValueListenableBuilder<int>(
+                        valueListenable: _unreadCount,
+                        builder: (context, unreadCount, _) => Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const Divider(
@@ -968,17 +1080,19 @@ class _HomeScreenState extends State<HomeScreen> {
                               backgroundColor: AppTheme.background,
                             ),
                             BottomNavigationBarItem(
-                              icon: Image.asset(
-                                'assets/icons/submissions.png',
+                              icon: Image(
+                                image: _submissionsIconImage,
                                 width: 27,
                                 height: 27,
                                 color: Colors.grey,
+                                gaplessPlayback: true,
                               ),
-                              activeIcon: Image.asset(
-                                'assets/icons/submissions.png',
+                              activeIcon: Image(
+                                image: _submissionsIconImage,
                                 width: 27,
                                 height: 27,
                                 color: const Color(0xFFE09321),
+                                gaplessPlayback: true,
                               ),
                               label: 'Submissions',
                               backgroundColor: AppTheme.background,
@@ -1003,13 +1117,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                 showBadge: _getNotificationsEnabledSum(
                                         settings, faNotificationService) >
                                     0,
-                                child: const Icon(Icons.notifications),
                                 position: badges.BadgePosition.topEnd(
                                     top: -5, end: -7),
                                 badgeStyle: const badges.BadgeStyle(
                                   padding: EdgeInsets.all(2),
                                   badgeColor: Colors.red,
                                 ),
+                                child: const Icon(Icons.notifications),
                               ),
                               label: 'Notifications',
                               backgroundColor: AppTheme.background,
@@ -1022,21 +1136,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                   child: Center(
                                     child: FittedBox(
                                       child: Text(
-                                        _unreadCount.toString(),
+                                        unreadCount.toString(),
                                         style: const TextStyle(
                                             color: Colors.white),
                                       ),
                                     ),
                                   ),
                                 ),
-                                showBadge: _unreadCount > 0,
-                                child: const Icon(Icons.mail),
+                                showBadge: unreadCount > 0,
                                 position: badges.BadgePosition.topEnd(
                                     top: -5, end: -7),
                                 badgeStyle: const badges.BadgeStyle(
                                   padding: EdgeInsets.all(2),
                                   badgeColor: Colors.red,
                                 ),
+                                child: const Icon(Icons.mail),
                               ),
                               label: 'Notes',
                               backgroundColor: AppTheme.background,
@@ -1051,7 +1165,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ],
-                  ),
+                        ),
+                      ),
           ),
         );
       },

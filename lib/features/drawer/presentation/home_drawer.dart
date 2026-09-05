@@ -1,31 +1,33 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_switch/flutter_switch.dart';
 import 'package:url_launcher/url_launcher_string.dart';
-import 'package:FANotifier/features/drawer/data/app_update_service.dart';
-import 'package:FANotifier/features/drawer/data/nsfw_confirmation_preference.dart';
-import 'package:FANotifier/core/preferences/sfw_mode_preference.dart';
-import 'package:FANotifier/features/profile/domain/user_profile.dart';
-import 'package:FANotifier/features/notifications/domain/notifications.dart';
-import 'package:FANotifier/features/search/presentation/find_source_screen.dart';
-import 'package:FANotifier/features/settings/presentation/settings_screen.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_screen.dart';
-import 'package:FANotifier/features/notifications/data/fa_notification_service.dart';
-import 'package:FANotifier/features/drawer/domain/drawer_list.dart';
-import 'package:FANotifier/features/drawer/domain/drawer_index.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/shared/widgets/StarBurstAnimation.dart';
-import 'package:FANotifier/features/notifications/presentation/notification_badge.dart';
+import 'package:fanotifier/features/drawer/domain/app_update_repository.dart';
+import 'package:fanotifier/features/drawer/domain/nsfw_confirmation_repository.dart';
+import 'package:fanotifier/core/preferences/sfw_mode_preference.dart';
+import 'package:fanotifier/shared/fa/domain/user_profile.dart';
+import 'package:fanotifier/shared/fa/domain/notifications.dart';
+import 'package:fanotifier/features/search/presentation/find_source_screen.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
+import 'package:fanotifier/features/settings/presentation/settings_screen.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_screen.dart';
+import 'package:fanotifier/features/notifications/presentation/fa_notification_service.dart';
+import 'package:fanotifier/features/drawer/presentation/drawer_list.dart';
+import 'package:fanotifier/features/drawer/domain/drawer_index.dart';
+import 'package:fanotifier/core/links/app_external_links.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/shared/widgets/star_burst_animation.dart';
+import 'package:fanotifier/features/notifications/presentation/notification_badge.dart';
 import 'dart:async';
-import 'package:FANotifier/app/app_theme.dart';
-import 'package:FANotifier/shared/utils/fa_link_handler.dart';
+import 'package:fanotifier/shared/theme/app_theme.dart';
+import 'package:fanotifier/shared/navigation/fa_link_handler.dart';
 import 'package:provider/provider.dart';
 
 class HomeDrawer extends StatefulWidget {
   const HomeDrawer({
-    Key? key,
+    super.key,
     this.screenIndex,
     this.iconAnimationController,
     this.callBackIndex,
@@ -35,7 +37,9 @@ class HomeDrawer extends StatefulWidget {
     required this.onNotesCountChanged,
     required this.onNotificationsUpdated,
     required this.onBadgeTap,
-  }) : super(key: key);
+    required this.onUserProfileChanged,
+    this.isUserProfileLoading = false,
+  });
 
   final AnimationController? iconAnimationController;
   final DrawerIndex? screenIndex;
@@ -46,13 +50,16 @@ class HomeDrawer extends StatefulWidget {
   final Function(int) onNotesCountChanged;
   final Function(Notifications) onNotificationsUpdated;
   final Function(String) onBadgeTap;
+  final VoidCallback onUserProfileChanged;
+  final bool isUserProfileLoading;
 
   @override
-  _HomeDrawerState createState() => _HomeDrawerState();
+  State<HomeDrawer> createState() => _HomeDrawerState();
 }
 
 class _HomeDrawerState extends State<HomeDrawer> {
   List<DrawerList>? drawerList;
+  int _avatarRevision = 0;
 
   Notifications _notifications = Notifications(
     submissions: '0',
@@ -66,11 +73,11 @@ class _HomeDrawerState extends State<HomeDrawer> {
 
   FANotificationService? _faNotificationService;
   final SfwModePreference _sfwModePreference = SfwModePreference();
-  final NsfwConfirmationPreference _nsfwConfirmationPreference =
-      NsfwConfirmationPreference();
+  late final AppUpdateRepository _appUpdateRepository;
+  late final NsfwConfirmationRepository _nsfwConfirmationRepository;
   bool _sfwEnabled = true;
 
-  GlobalKey _kofiKey = GlobalKey();
+  final GlobalKey _kofiKey = GlobalKey();
   List<Offset>? _starOrigins;
 
   Timer? _kofiTimer;
@@ -81,6 +88,9 @@ class _HomeDrawerState extends State<HomeDrawer> {
   @override
   void initState() {
     super.initState();
+    _appUpdateRepository = context.read<AppUpdateRepository>();
+    _nsfwConfirmationRepository =
+        context.read<NsfwConfirmationRepository>();
     setDrawerListArray();
     _loadSfwEnabled();
     _faNotificationService =
@@ -94,6 +104,14 @@ class _HomeDrawerState extends State<HomeDrawer> {
   }
 
   @override
+  void didUpdateWidget(HomeDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.userProfile, widget.userProfile)) {
+      _avatarRevision++;
+    }
+  }
+
+  @override
   void dispose() {
     _faNotificationService?.removeListener(_onFaNotificationServiceChanged);
     _faNotificationService = null;
@@ -102,7 +120,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
   }
 
   Future<void> _checkForUpdate() async {
-    final updateInfo = await fetchLatestAppUpdateInfo();
+    final updateInfo = await _appUpdateRepository.fetchLatest();
     if (!mounted || updateInfo == null) return;
 
     setState(() {
@@ -139,27 +157,27 @@ class _HomeDrawerState extends State<HomeDrawer> {
   void setDrawerListArray() {
     drawerList = <DrawerList>[
       DrawerList(
-        index: DrawerIndex.Upload,
+        index: DrawerIndex.upload,
         labelName: 'Upload Submission',
         icon: const Icon(Icons.upload),
       ),
       DrawerList(
-        index: DrawerIndex.Help,
+        index: DrawerIndex.help,
         labelName: 'Find Source',
         icon: const Icon(Icons.image_search),
       ),
       DrawerList(
-        index: DrawerIndex.Help,
+        index: DrawerIndex.help,
         labelName: 'Open Link',
         icon: const Icon(Icons.open_in_browser),
       ),
       DrawerList(
-        index: DrawerIndex.Help,
+        index: DrawerIndex.help,
         labelName: 'Settings',
         icon: const Icon(Icons.settings),
       ),
       DrawerList(
-        index: DrawerIndex.Help,
+        index: DrawerIndex.help,
         labelName: 'Support us on Ko-Fi!',
         isAssetsImage: true,
         imageName: 'assets/images/kofi_symbol.png',
@@ -195,7 +213,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         });
       }
 
-      const url = 'https://ko-fi.com/fanotifier';
+      const url = AppExternalLinks.koFiUrl;
       launchUrlString(url, mode: LaunchMode.externalApplication);
     });
   }
@@ -217,7 +235,10 @@ class _HomeDrawerState extends State<HomeDrawer> {
           } else if (listData.labelName == 'Find Source') {
             Navigator.push(
               context,
-              MaterialPageRoute(builder: (context) => const FindSourceScreen()),
+              MaterialPageRoute(
+                settings: const AnalyticsRouteSettings(AppScreens.findSource),
+                builder: (context) => const FindSourceScreen(),
+              ),
             );
           } else {
             navigationtoScreen(listData.index!);
@@ -352,7 +373,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
   }
 
   void _showOpenLinkDialog(BuildContext context) {
-    final TextEditingController _controller = TextEditingController();
+    final TextEditingController controller = TextEditingController();
 
     showDialog(
       context: context,
@@ -360,7 +381,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         return AlertDialog(
           title: const Text('Open Link'),
           content: TextField(
-            controller: _controller,
+            controller: controller,
             decoration: const InputDecoration(labelText: 'Enter link'),
           ),
           actions: [
@@ -378,7 +399,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
                 foregroundColor: Colors.white,
               ),
               onPressed: () {
-                final String url = _controller.text.trim();
+                final String url = controller.text.trim();
                 if (url.isNotEmpty) {
                   // Close dialog first, then handle the link
                   Navigator.of(context).pop();
@@ -434,7 +455,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
     String targetMode = currentSfw ? "NSFW" : "SFW";
     Color yesColor = Colors.white;
     String dialogMessage = "Are you sure you want to enable $targetMode mode?";
-    bool _dontAskAgain = false;
+    bool dontAskAgain = false;
 
     final result = await showDialog<bool>(
       context: context,
@@ -500,10 +521,10 @@ class _HomeDrawerState extends State<HomeDrawer> {
                             checkColor: WidgetStateProperty.all(Colors.white),
                           ),
                           child: Checkbox(
-                            value: _dontAskAgain,
+                            value: dontAskAgain,
                             onChanged: (bool? value) {
                               setStateDialog(() {
-                                _dontAskAgain = value ?? false;
+                                dontAskAgain = value ?? false;
                               });
                             },
                           ),
@@ -522,19 +543,21 @@ class _HomeDrawerState extends State<HomeDrawer> {
       },
     );
 
+    if (!mounted) return;
     if (result == true) {
-      if (_dontAskAgain) {
-        await _nsfwConfirmationPreference.saveDisabled(true);
+      if (dontAskAgain) {
+        await _nsfwConfirmationRepository.saveDisabled(true);
       }
       await _toggleNsfwMode();
     }
   }
 
   Future<void> navigationtoScreen(DrawerIndex indexScreen) async {
-    if (indexScreen == DrawerIndex.Help) {
+    if (indexScreen == DrawerIndex.help) {
       Navigator.push(
         context,
         MaterialPageRoute(
+          settings: const AnalyticsRouteSettings(AppScreens.settings),
           builder: (context) => SettingsScreen(
             onLogout: widget.onLogout, // Pass the logout callback to Settings
           ),
@@ -554,6 +577,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
     });
     await _saveSfwEnabled();
     await Future.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
     Navigator.pushNamedAndRemoveUntil(context, '/', (route) => false);
   }
 
@@ -572,7 +596,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         GestureDetector(
           onTap: () {
             widget.onBadgeTap('Submissions');
-            widget.callBackIndex!(DrawerIndex.Submissions);
+            widget.callBackIndex!(DrawerIndex.submissions);
           },
           child: NotificationBadge(
             count: _notifications.submissions,
@@ -586,7 +610,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         GestureDetector(
           onTap: () {
             widget.onBadgeTap('Watches');
-            widget.callBackIndex!(DrawerIndex.Notifications);
+            widget.callBackIndex!(DrawerIndex.notifications);
           },
           child: NotificationBadge(
             count: _notifications.watches,
@@ -600,7 +624,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         GestureDetector(
           onTap: () {
             widget.onBadgeTap('Comments');
-            widget.callBackIndex!(DrawerIndex.Notifications);
+            widget.callBackIndex!(DrawerIndex.notifications);
           },
           child: NotificationBadge(
             count: _notifications.comments,
@@ -614,7 +638,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         GestureDetector(
           onTap: () {
             widget.onBadgeTap('Favorites');
-            widget.callBackIndex!(DrawerIndex.Notifications);
+            widget.callBackIndex!(DrawerIndex.notifications);
           },
           child: NotificationBadge(
             count: _notifications.favorites,
@@ -628,7 +652,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         GestureDetector(
           onTap: () {
             widget.onBadgeTap('Journals');
-            widget.callBackIndex!(DrawerIndex.Notifications);
+            widget.callBackIndex!(DrawerIndex.notifications);
           },
           child: NotificationBadge(
             count: _notifications.journals,
@@ -642,7 +666,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
         GestureDetector(
           onTap: () {
             widget.onBadgeTap('Notes');
-            widget.callBackIndex!(DrawerIndex.Notes);
+            widget.callBackIndex!(DrawerIndex.notes);
           },
           child: NotificationBadge(
             count: _notifications.notes,
@@ -700,25 +724,19 @@ class _HomeDrawerState extends State<HomeDrawer> {
                           // Avatar widget
                           GestureDetector(
                             onTap: () {
-                              if (widget.userProfile != null &&
-                                  widget.userProfile!.profileImageUrl
-                                      .isNotEmpty) {
-                                final String imageUrl =
-                                    widget.userProfile!.profileImageUrl;
-                                final String filename =
-                                    imageUrl.split('/').last;
-                                final String nickname = filename.contains('.')
-                                    ? filename.substring(
-                                        0, filename.lastIndexOf('.'))
-                                    : filename;
-                                final String lowercaseNickname =
-                                    nickname.toLowerCase();
+                              final profile = widget.userProfile;
+                              final lowercaseNickname = profile == null
+                                  ? null
+                                  : userProfileRouteNickname(profile);
+                              if (lowercaseNickname != null) {
                                 debugPrint(
                                     "Extracted nickname: $lowercaseNickname");
                                 Navigator.push(
                                   context,
                                   UserProfileScreen.route(
                                     nickname: lowercaseNickname,
+                                    onProfileChanged:
+                                        widget.onUserProfileChanged,
                                   ),
                                 );
                               } else {
@@ -729,9 +747,24 @@ class _HomeDrawerState extends State<HomeDrawer> {
                                 );
                               }
                             },
-                            child: widget.userProfile != null &&
-                                    widget
-                                        .userProfile!.profileImageUrl.isNotEmpty
+                            child: widget.isUserProfileLoading &&
+                                    (widget.userProfile == null ||
+                                        widget.userProfile!.profileImageUrl
+                                            .isEmpty)
+                                ? const SizedBox(
+                                    width: 120,
+                                    height: 120,
+                                    child: Center(
+                                      child: PulsatingLoadingIndicator(
+                                        size: 58.0,
+                                        assetPath:
+                                            'assets/icons/fathemed.png',
+                                      ),
+                                    ),
+                                  )
+                                : widget.userProfile != null &&
+                                        widget.userProfile!.profileImageUrl
+                                            .isNotEmpty
                                 ? AnimatedBuilder(
                                     animation: widget.iconAnimationController!,
                                     builder:
@@ -765,6 +798,9 @@ class _HomeDrawerState extends State<HomeDrawer> {
                                             child: FaNetworkImage(
                                               widget
                                                   .userProfile!.profileImageUrl,
+                                              key: ValueKey(
+                                                'drawer-avatar-${widget.userProfile!.profileImageUrl}-$_avatarRevision',
+                                              ),
                                               fit: BoxFit.cover,
                                               loadingBuilder: (context, child,
                                                   loadingProgress) {
@@ -881,7 +917,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
                                       clipBehavior: Clip.antiAlias,
                                       child: InkWell(
                                         onTap: () => launchUrlString(
-                                          'https://t.me/+xTEmmXoDW5tkMGFi',
+                                          AppExternalLinks.telegramUrl,
                                           mode: LaunchMode.externalApplication,
                                         ),
                                         child: const SizedBox(
@@ -949,7 +985,7 @@ class _HomeDrawerState extends State<HomeDrawer> {
                               showOnOff: true,
                               onToggle: (val) async {
                                 bool confirmationDisabled =
-                                    await _nsfwConfirmationPreference
+                                    await _nsfwConfirmationRepository
                                         .loadDisabled();
                                 if (confirmationDisabled) {
                                   await _toggleNsfwMode();

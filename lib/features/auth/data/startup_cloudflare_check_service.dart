@@ -1,10 +1,10 @@
-import 'package:FANotifier/shared/fa/fa_cookie_helper.dart';
-import 'package:FANotifier/shared/fa/fa_http.dart';
+import 'package:fanotifier/core/fa/fa_cookie_helper.dart';
+import 'package:fanotifier/core/network/fa_http.dart';
+import 'package:fanotifier/features/auth/domain/startup_cloudflare_checker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
 
-class StartupCloudflareCheckService {
+class StartupCloudflareCheckService implements StartupCloudflareChecker {
   const StartupCloudflareCheckService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ??
@@ -20,6 +20,14 @@ class StartupCloudflareCheckService {
   Future<bool> needsChallenge({
     String url = 'https://www.furaffinity.net/',
   }) async {
+    final result = await checkHome(url: url);
+    return result.needsChallenge;
+  }
+
+  @override
+  Future<StartupCloudflareCheckResult> checkHome({
+    String url = 'https://www.furaffinity.net/',
+  }) async {
     final cookieA = await _secureStorage.read(key: 'fa_cookie_a');
     final cookieB = await _secureStorage.read(key: 'fa_cookie_b');
     final rawCookieHeader =
@@ -33,27 +41,30 @@ class StartupCloudflareCheckService {
       headers['Cookie'] = cookieHeader;
     }
 
-    http.Response response;
     try {
-      response = await http.get(
+      final response = await FAHttp.get(
         Uri.parse(url),
         headers: headers,
       );
+
+      final refreshedCf = FaCookieHelper.extractCfClearanceFromSetCookieHeader(
+        response.headers['set-cookie'],
+      );
+      if (refreshedCf != null && refreshedCf.isNotEmpty) {
+        await FaCookieHelper.writeCfClearance(refreshedCf);
+      }
+
+      final needsChallenge = FaCookieHelper.isCloudflareChallengePage(
+        body: response.body,
+        statusCode: response.statusCode,
+      );
+      return StartupCloudflareCheckResult(
+        needsChallenge: needsChallenge,
+        homeHtml: needsChallenge ? null : response.body,
+      );
     } catch (e) {
       debugPrint('[Cloudflare] Startup check request failed: $e');
-      return false;
+      return const StartupCloudflareCheckResult(needsChallenge: false);
     }
-
-    final refreshedCf = FaCookieHelper.extractCfClearanceFromSetCookieHeader(
-      response.headers['set-cookie'],
-    );
-    if (refreshedCf != null && refreshedCf.isNotEmpty) {
-      await FaCookieHelper.writeCfClearance(refreshedCf);
-    }
-
-    return FaCookieHelper.isCloudflareChallengePage(
-      body: response.body,
-      statusCode: response.statusCode,
-    );
   }
 }

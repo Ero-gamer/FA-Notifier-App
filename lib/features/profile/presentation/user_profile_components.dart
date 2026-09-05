@@ -1,15 +1,15 @@
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 
 class ProfileStatItem extends StatelessWidget {
   final String count;
   final String label;
 
   const ProfileStatItem({
-    Key? key,
+    super.key,
     required this.count,
     required this.label,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -37,10 +37,10 @@ class ContactInformationSection extends StatelessWidget {
   final void Function(String url) onLinkTap;
 
   const ContactInformationSection({
-    Key? key,
+    super.key,
     required this.contacts,
     required this.onLinkTap,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -63,10 +63,29 @@ class ContactInformationSection extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: contacts.map((contact) {
+                final iconUrl = contact['iconUrl'];
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4.0),
                   child: Row(
                     children: [
+                      if (iconUrl != null && iconUrl.isNotEmpty) ...[
+                        SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: FaNetworkImage(
+                            iconUrl,
+                            width: 24,
+                            height: 24,
+                            fit: BoxFit.contain,
+                            cacheWidth: 72,
+                            cacheHeight: 72,
+                            excludeFromSemantics: true,
+                            errorBuilder: (_, _, _) =>
+                                const SizedBox.shrink(),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       Text(
                         '${contact['label']}: ',
                         style: const TextStyle(
@@ -110,11 +129,11 @@ class FeaturedSubmissionSection extends StatelessWidget {
   final VoidCallback onTap;
 
   const FeaturedSubmissionSection({
-    Key? key,
+    super.key,
     required this.imageUrl,
     required this.title,
     required this.onTap,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {

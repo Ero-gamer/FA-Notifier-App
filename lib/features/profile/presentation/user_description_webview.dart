@@ -3,26 +3,16 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:FANotifier/features/profile/data/user_description_parser.dart';
-import 'package:FANotifier/features/profile/data/user_description_service.dart';
-import 'package:FANotifier/shared/utils/fa_icon_image_inliner.dart';
-import 'package:FANotifier/shared/utils/fa_link_handler.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
+import 'package:provider/provider.dart';
+import 'package:fanotifier/features/profile/domain/user_description_repository.dart';
+import 'package:fanotifier/features/profile/domain/user_description_webview_content.dart';
+import 'package:fanotifier/shared/fa/fa_webview_document_scripts.dart';
+import 'package:fanotifier/shared/navigation/fa_link_handler.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
 
-enum UserDescriptionWebViewPauseReason { route, visibility, scrolling }
-
-class _UserDescriptionWebViewContent {
-  final String html;
-  final String faThemeCss;
-
-  const _UserDescriptionWebViewContent({
-    required this.html,
-    required this.faThemeCss,
-  });
-}
+enum UserDescriptionWebViewPauseReason { route, tab, visibility, scrolling }
 
 class UserDescriptionWebView extends StatefulWidget {
   final String sanitizedUsername;
@@ -33,10 +23,11 @@ class UserDescriptionWebView extends StatefulWidget {
   final bool enableScrollPerformancePause;
   final bool disableIosScrolling;
   final bool fillAvailableHeight;
+  final bool gifPlaybackEnabled;
   final ValueChanged<bool>? onWebViewLoaded;
 
   const UserDescriptionWebView({
-    Key? key,
+    super.key,
     required this.sanitizedUsername,
     this.initialHtml,
     this.onDispose,
@@ -44,9 +35,10 @@ class UserDescriptionWebView extends StatefulWidget {
     this.enableScrollPerformancePause = true,
     this.disableIosScrolling = false,
     this.fillAvailableHeight = false,
+    this.gifPlaybackEnabled = true,
     this.forceHybridComposition = false,
     this.onWebViewLoaded,
-  }) : super(key: key);
+  });
 
   @override
   UserDescriptionWebViewState createState() => UserDescriptionWebViewState();
@@ -54,18 +46,21 @@ class UserDescriptionWebView extends StatefulWidget {
 
 class UserDescriptionWebViewState extends State<UserDescriptionWebView>
     with AutomaticKeepAliveClientMixin<UserDescriptionWebView> {
-  late final UserDescriptionService _userDescriptionService =
-      UserDescriptionService();
-  late Future<_UserDescriptionWebViewContent> _userDescriptionFuture;
+  late final UserDescriptionRepository _userDescriptionRepository;
+  late Future<UserDescriptionWebViewContent> _userDescriptionFuture;
   InAppWebViewController? _controller;
   final Set<UserDescriptionWebViewPauseReason> _pauseReasons =
       <UserDescriptionWebViewPauseReason>{};
+  final Set<UserDescriptionWebViewPauseReason> _gifPauseReasons =
+      <UserDescriptionWebViewPauseReason>{};
+  Future<void> _gifPlaybackUpdate = Future<void>.value();
   static const Duration _scrollWebViewResumeDelay =
       Duration(milliseconds: 50);
   Timer? _scrollWebViewResumeTimer;
   bool _isPausedForScroll = false;
   double _webViewHeight = 50.0;
   bool _mountWebView = true;
+  bool _didReportLoaded = false;
 
   // Store the cleaned HTML so we search it for full links.
   String? _userDescriptionHtml;
@@ -73,6 +68,10 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
   @override
   void initState() {
     super.initState();
+    _userDescriptionRepository = context.read<UserDescriptionRepository>();
+    if (!widget.gifPlaybackEnabled) {
+      _gifPauseReasons.add(UserDescriptionWebViewPauseReason.tab);
+    }
     if (widget.initialHtml != null) {
       _userDescriptionFuture = _processInitialHtml(widget.initialHtml!);
     } else {
@@ -91,6 +90,66 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
   @override
   bool get wantKeepAlive => true;
 
+  @override
+  void didUpdateWidget(covariant UserDescriptionWebView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.gifPlaybackEnabled != widget.gifPlaybackEnabled) {
+      if (widget.gifPlaybackEnabled) {
+        unawaited(
+          resumeGifPlayback(reason: UserDescriptionWebViewPauseReason.tab),
+        );
+      } else {
+        unawaited(
+          pauseGifPlayback(reason: UserDescriptionWebViewPauseReason.tab),
+        );
+      }
+    }
+  }
+
+  Future<void> pauseGifPlayback({
+    UserDescriptionWebViewPauseReason reason =
+        UserDescriptionWebViewPauseReason.visibility,
+  }) {
+    if (!_gifPauseReasons.add(reason)) {
+      return Future<void>.value();
+    }
+    return _queueGifPlaybackUpdate();
+  }
+
+  Future<void> resumeGifPlayback({
+    UserDescriptionWebViewPauseReason reason =
+        UserDescriptionWebViewPauseReason.visibility,
+  }) {
+    if (!_gifPauseReasons.remove(reason)) {
+      return Future<void>.value();
+    }
+    return _queueGifPlaybackUpdate();
+  }
+
+  Future<void> _queueGifPlaybackUpdate() {
+    _gifPlaybackUpdate = _gifPlaybackUpdate.then((_) async {
+      final controller = _controller;
+      if (controller == null) {
+        return;
+      }
+      final enabled = _gifPauseReasons.isEmpty;
+      if (Platform.isAndroid) {
+        if (enabled) {
+          await controller.resume();
+        } else {
+          await controller.pause();
+        }
+      } else {
+        await controller.evaluateJavascript(
+          source: 'window.__faProfileSetGifPlayback?.call(null, $enabled);',
+        );
+      }
+    }).catchError((Object error, StackTrace stackTrace) {
+      debugPrint('Failed to update profile GIF playback: $error');
+    });
+    return _gifPlaybackUpdate;
+  }
+
   Future<void> pauseWebView({
     UserDescriptionWebViewPauseReason reason =
         UserDescriptionWebViewPauseReason.route,
@@ -98,6 +157,7 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
     if (!_pauseReasons.add(reason)) {
       return;
     }
+    await pauseGifPlayback(reason: reason);
     if (_pauseReasons.contains(UserDescriptionWebViewPauseReason.route)) {
       if (!mounted) {
         _mountWebView = false;
@@ -112,17 +172,6 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
       _controller = null;
       return;
     }
-    final controller = _controller;
-    if (controller == null) {
-      return;
-    }
-    try {
-      if (Platform.isAndroid) {
-        await controller.pause();
-      }
-    } catch (e) {
-      debugPrint('Failed to pause profile WebView: $e');
-    }
   }
 
   Future<void> resumeWebView({
@@ -132,6 +181,7 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
     if (!_pauseReasons.remove(reason)) {
       return;
     }
+    await resumeGifPlayback(reason: reason);
     final shouldMount =
         !_pauseReasons.contains(UserDescriptionWebViewPauseReason.route);
     if (!shouldMount) {
@@ -150,17 +200,6 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
     if (_pauseReasons.contains(UserDescriptionWebViewPauseReason.visibility) ||
         _pauseReasons.contains(UserDescriptionWebViewPauseReason.scrolling)) {
       return;
-    }
-    final controller = _controller;
-    if (controller == null) {
-      return;
-    }
-    try {
-      if (Platform.isAndroid) {
-        await controller.resume();
-      }
-    } catch (e) {
-      debugPrint('Failed to resume profile WebView: $e');
     }
   }
 
@@ -187,163 +226,28 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
     });
   }
 
-  Future<_UserDescriptionWebViewContent> _processInitialHtml(String html) async {
+  Future<UserDescriptionWebViewContent> _processInitialHtml(String html) async {
     final extractedHtml =
-        await compute(extractUserDescriptionHtmlWithBodyFallback, html);
-    final htmlWithInlinedIcons = await inlineFaIconUsernameImages(extractedHtml);
+        await _userDescriptionRepository.extractInitialHtml(html);
+    final htmlWithInlinedIcons =
+        await _userDescriptionRepository.inlineIcons(extractedHtml);
     _userDescriptionHtml = htmlWithInlinedIcons;
-    return _UserDescriptionWebViewContent(
-      html: htmlWithInlinedIcons,
-      faThemeCss: await _loadFaThemeCss(),
+    return _userDescriptionRepository.buildWebViewContent(
+      htmlWithInlinedIcons,
     );
   }
 
   /// Fetches and cleans the HTML content for the user description.
-  Future<_UserDescriptionWebViewContent> _fetchCleanHTML() async {
-    final extractedHtml = await _userDescriptionService.fetchCleanHtml(
+  Future<UserDescriptionWebViewContent> _fetchCleanHTML() async {
+    final extractedHtml = await _userDescriptionRepository.fetchCleanHtml(
       widget.sanitizedUsername,
     );
-    final htmlWithInlinedIcons = await inlineFaIconUsernameImages(extractedHtml);
+    final htmlWithInlinedIcons =
+        await _userDescriptionRepository.inlineIcons(extractedHtml);
     _userDescriptionHtml = htmlWithInlinedIcons;
-    return _UserDescriptionWebViewContent(
-      html: htmlWithInlinedIcons,
-      faThemeCss: await _loadFaThemeCss(),
+    return _userDescriptionRepository.buildWebViewContent(
+      htmlWithInlinedIcons,
     );
-  }
-
-  Future<String> _loadFaThemeCss() {
-    return rootBundle.loadString('assets/webview/fa/ui_theme_dark.css');
-  }
-
-  /// Injects necessary CSS into the HTML content.
-  String _injectFACSS(String userDescHtml, String faThemeCss) {
-    final selectionCss = widget.enableTextSelection
-        ? '''
-      html, body, body * {
-        -webkit-touch-callout: default !important;
-        -webkit-user-select: text !important;
-        user-select: text !important;
-      }
-'''
-        : '''
-      html, body, body * {
-        -webkit-touch-callout: none !important;
-        -webkit-user-select: none !important;
-        user-select: none !important;
-      }
-''';
-
-    return '''
-<html>
-  <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <base href="https://www.furaffinity.net/">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Open+Sans:300,300i,400,400i,500,500i,600,600i,700,700i">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/wenk/1.0.8/wenk.min.css">
-    <style>
-      $faThemeCss
-
-      ::selection {
-        background: rgba(224, 147, 33, 0.4) !important;
-        color: #fff !important;
-      }
-
-      ::-webkit-selection {
-        background: rgba(224, 147, 33, 0.4) !important;
-        color: #fff !important;
-      }
-
-      html, body {
-        margin: 0 !important;
-        padding: 0 !important;
-        background-color: #000 !important;
-        color: #fff !important;
-        font-family: 'Open Sans', sans-serif;
-      }
-
-      $selectionCss
-
-      body {
-        margin: 8px;
-      }
-
-      .container, .section-body, .userpage-layout-profile, .user-submitted-links {
-        background-color: transparent !important;
-      }
-
-      #page-userpage .userpage-profile {
-        border: none !important;
-      }
-
-      img {
-        max-width: 100%;
-        height: auto;
-      }
-
-      a.iconusername img {
-        width: 60px;
-        height: auto;
-      }
-
-      @media (max-width: 600px) {
-        a.iconusername img {
-          width: 40px;
-        }
-      }
-
-      @media (min-width: 1200px) {
-        a.iconusername img {
-          width: 80px;
-        }
-      }
-
-      code {
-        display: block;
-        margin: 10px 0;
-      }
-
-      .bbcode_center {
-        text-align: center !important;
-      }
-
-      .bbcode_right {
-        text-align: right !important;
-      }
-
-      .bbcode_left {
-        text-align: left !important;
-      }
-
-      h1, h2, h3, h4 {
-        color: #fff !important;
-      }
-
-      h1, h2, h3, h4, h5, h6 {
-        text-align: center;
-      }
-
-      sup.bbcode_sup {
-        display: block;
-        text-align: inherit;
-        margin-bottom: 10px;
-      }
-
-      a {
-        color: #E09321 !important;
-        text-decoration: none !important;
-      }
-    </style>
-    <script src="https://www.furaffinity.net/themes/beta/js/prototype.1.7.3.min.js"></script>
-    <script src="https://www.furaffinity.net/themes/beta/js/common.js?u=2024112800"></script>
-    <script src="https://www.furaffinity.net/themes/beta/js/script.js?u=2024112800"></script>
-  </head>
-  <body class="c-bodyColor" id="pageid-userpage">
-    <div id="page-userpage">
-      $userDescHtml
-    </div>
-  </body>
-</html>
-''';
   }
 
   /// Searches the given [htmlSource] for an <a> tag with class "auto_link_shortened"
@@ -354,13 +258,13 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
       {String? htmlSource}) {
     final String? source = htmlSource ?? _userDescriptionHtml;
     if (source == null) return truncatedUrl;
-    return findFullAutoShortenedLink(source, truncatedUrl) ?? truncatedUrl;
+    return _userDescriptionRepository.findFullLink(source, truncatedUrl);
   }
 
   /// Returns plain text by stripping HTML tags from the cleaned HTML.
   Future<String?> getPlainText() async {
     if (_userDescriptionHtml == null) return null;
-    return plainTextFromHtml(_userDescriptionHtml!);
+    return _userDescriptionRepository.plainText(_userDescriptionHtml!);
   }
 
   /// Processes a FurAffinity URL.
@@ -379,7 +283,7 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return FutureBuilder<_UserDescriptionWebViewContent>(
+    return FutureBuilder<UserDescriptionWebViewContent>(
       future: _userDescriptionFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -410,11 +314,14 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
         _userDescriptionHtml ??= cleanHtml;
 
         if (!_mountWebView) {
-          return ColoredBox(
-            color: Colors.black,
-            child: SizedBox(
-              height: _webViewHeight,
-              width: double.infinity,
+          return Padding(
+            padding: const EdgeInsets.only(top: 8.0, bottom: 8.0),
+            child: ColoredBox(
+              color: Colors.black,
+              child: SizedBox(
+                height: _webViewHeight,
+                width: double.infinity,
+              ),
             ),
           );
         }
@@ -443,7 +350,11 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
                           }
                         : null,
                     initialData: InAppWebViewInitialData(
-                      data: _injectFACSS(cleanHtml, faThemeCss),
+                      data: _userDescriptionRepository.buildWebViewHtml(
+                        userDescriptionHtml: cleanHtml,
+                        faThemeCss: faThemeCss,
+                        enableTextSelection: widget.enableTextSelection,
+                      ),
                       baseUrl: WebUri('https://www.furaffinity.net'),
                       encoding: 'utf-8',
                       mimeType: 'text/html',
@@ -465,7 +376,9 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
                     ),
                     onWebViewCreated: (controller) {
                       _controller = controller;
-                      if (Platform.isAndroid && _pauseReasons.isNotEmpty) {
+                      if (Platform.isAndroid &&
+                          (_pauseReasons.isNotEmpty ||
+                              _gifPauseReasons.isNotEmpty)) {
                         controller.pause();
                       }
                     },
@@ -478,19 +391,24 @@ class UserDescriptionWebViewState extends State<UserDescriptionWebView>
                       return true;
                     },
                     onLoadStop: (controller, url) async {
+                      await _queueGifPlaybackUpdate();
                       String heightString =
                           await controller.evaluateJavascript(
-                        source: "document.body.scrollHeight.toString()",
+                        source: faDocumentBodyScrollHeightScript,
                       );
                       double height = double.tryParse(heightString) ?? 300.0;
                       WidgetsBinding.instance.addPostFrameCallback((_) {
                         if (!mounted) return;
-                        if (!widget.fillAvailableHeight) {
+                        if (!widget.fillAvailableHeight &&
+                            (_webViewHeight - height).abs() > 0.1) {
                           setState(() {
                             _webViewHeight = height;
                           });
                         }
-                        widget.onWebViewLoaded?.call(true);
+                        if (!_didReportLoaded) {
+                          _didReportLoaded = true;
+                          widget.onWebViewLoaded?.call(true);
+                        }
                       });
                     },
                     onScrollChanged: (controller, x, y) {
@@ -561,8 +479,8 @@ class UserDescriptionWebViewScreen extends StatelessWidget {
   final String sanitizedUsername;
   final String? initialHtml;
   const UserDescriptionWebViewScreen(
-      {Key? key, required this.sanitizedUsername, this.initialHtml})
-      : super(key: key);
+      {super.key, required this.sanitizedUsername, this.initialHtml})
+      ;
 
   @override
   Widget build(BuildContext context) {

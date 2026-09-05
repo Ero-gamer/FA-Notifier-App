@@ -1,10 +1,16 @@
+import 'package:fanotifier/shared/fa/fa_bbcode_webview_scripts.dart';
+
 String buildEditSubmissionBaseScript() {
   return '''
 (function() {
-  if (window.__faInjected) return;
-  window.__faInjected = true;
+  if (document.getElementById('fa-edit-submission-style')) return;
+  if (!document.querySelector('#submission-edit, #form-submission-change-info, form[name="uploadform"]')) return;
+
+  var styleParent = document.head || document.documentElement;
+  if (!styleParent) return;
 
   var style = document.createElement('style');
+  style.id = 'fa-edit-submission-style';
   style.innerHTML = `
     .mobile-navigation,
     #header,
@@ -23,15 +29,27 @@ String buildEditSubmissionBaseScript() {
     .dropdown,
     .submenu-trigger,
     .footerAds__column,
-    .newsBlock { display:none!important; }
+    .newsBlock,
+    #columnpage > .sidebar,
+    .sidebarAds,
+    .rectangleAd,
+    #controlpanelnav { display:none!important; }
 
     .return-links, .return-links * { display:none!important; }
 
-    html, body, #main-window, .content, #site-content {
+    html, body, #main-window, .content, #site-content, #submission-edit {
       background:#000!important;
       color:#fff!important;
       margin:0!important;
       padding:0!important;
+    }
+
+    #columnpage { display:block!important; }
+    #columnpage > .content {
+      box-sizing:border-box!important;
+      float:none!important;
+      max-width:none!important;
+      width:100%!important;
     }
 
     a { color:#1e90ff!important; }
@@ -39,7 +57,7 @@ String buildEditSubmissionBaseScript() {
     .table { display:flex!important; flex-direction:column!important; }
     .table-cell { display:block!important; width:auto!important; margin-bottom:16px!important; }
   `;
-  document.head.appendChild(style);
+  styleParent.appendChild(style);
 })();
 ''';
 }
@@ -59,39 +77,5 @@ String buildMoveSubmissionFileCellScript() {
 }
 
 String buildWrapSelectionScript(String tag) {
-  return '''
-(function(){
-  var open='[$tag]';
-  var close='[/$tag]';
-  var active=document.activeElement;
-
-  if (active && (active.tagName==='TEXTAREA' || (active.tagName==='INPUT' && active.type==='text'))) {
-    var s=active.selectionStart, e=active.selectionEnd;
-    if (s!=null && e!=null && e>s) {
-      var before=active.value.substring(0,s);
-      var sel=active.value.substring(s,e);
-      var after=active.value.substring(e);
-      active.value=before+open+sel+close+after;
-      active.selectionStart=before.length+open.length;
-      active.selectionEnd=active.selectionStart+sel.length;
-      active.dispatchEvent(new Event('input',{bubbles:true}));
-    }
-    return;
-  }
-
-  var sel=window.getSelection();
-  if (!sel || sel.rangeCount===0) return;
-  var r=sel.getRangeAt(0);
-  var t=sel.toString();
-  var node=document.createTextNode(open+t+close);
-  r.deleteContents();
-  r.insertNode(node);
-
-  var nr=document.createRange();
-  nr.setStartAfter(node);
-  nr.collapse(true);
-  sel.removeAllRanges();
-  sel.addRange(nr);
-})();
-''';
+  return buildFaBbcodeWrapSelectionScript(tag);
 }

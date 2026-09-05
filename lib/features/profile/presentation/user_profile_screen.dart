@@ -2,114 +2,58 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math';
-import 'dart:ui' as ui;
-import 'package:FANotifier/features/profile/presentation/user_description_webview.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:FANotifier/shared/widgets/fa_network_image.dart';
+import 'package:fanotifier/features/profile/presentation/user_description_webview.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fanotifier/shared/widgets/fa_network_image.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_linkify/flutter_linkify.dart';
 import 'package:flutter_html/flutter_html.dart' as html_pkg;
 import 'package:url_launcher/url_launcher_string.dart';
-import 'package:FANotifier/main.dart';
-import 'package:FANotifier/features/profile/domain/fa_folder.dart';
-import 'package:FANotifier/features/profile/domain/profile_section.dart';
-import 'package:FANotifier/features/profile/domain/shout.dart';
-import 'package:FANotifier/features/profile/domain/user_link.dart';
-import 'package:FANotifier/core/preferences/sfw_mode_preference.dart';
-import 'package:FANotifier/shared/fa/fa_username.dart';
-import 'package:FANotifier/shared/utils/external_link_launcher.dart';
-import 'package:FANotifier/shared/widgets/PulsatingLoadingIndicator.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_styles.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_components.dart';
-import 'package:FANotifier/features/journals/presentation/create_journal.dart';
-import 'package:FANotifier/features/notes/presentation/new_message.dart';
-import 'package:FANotifier/features/journals/presentation/openjournal.dart';
-import 'package:FANotifier/features/submissions/presentation/openpost.dart';
-import 'package:FANotifier/features/profile/presentation/post_shout.dart';
-import 'package:FANotifier/features/profile/presentation/profilejournals.dart';
-import 'package:FANotifier/shared/utils/fa_link_matcher.dart';
-import 'package:FANotifier/shared/utils/utils.dart';
-import 'package:FANotifier/shared/navigation/detachable_webview_route_registry.dart';
-import 'package:FANotifier/features/profile/data/user_profile_api_service.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_sliver_helpers.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_favorites_section.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_gallery_section.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_home_section.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_journals_section.dart';
-import 'package:FANotifier/features/profile/presentation/user_profile_scraps_section.dart';
-import 'package:FANotifier/features/settings/data/translator_settings_provider.dart';
-import 'package:FANotifier/shared/translation/ios_scroll_recovery.dart';
-import 'package:FANotifier/shared/translation/native_translate_launcher.dart';
-import 'package:FANotifier/shared/translation/translation_service.dart';
+import 'package:fanotifier/app/navigation/app_navigation.dart';
+import 'package:fanotifier/features/profile/domain/profile_section.dart';
+import 'package:fanotifier/features/profile/domain/shout.dart';
+import 'package:fanotifier/features/profile/domain/user_profile_api_models.dart';
+import 'package:fanotifier/features/profile/domain/user_profile_shout_deletion_result.dart';
+import 'package:fanotifier/features/profile/domain/user_profile_repository.dart';
+import 'package:fanotifier/shared/utils/external_link_launcher.dart';
+import 'package:fanotifier/shared/widgets/pulsating_loading_indicator.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_styles.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_components.dart';
+import 'package:fanotifier/features/journals/presentation/create_journal.dart';
+import 'package:fanotifier/features/notes/presentation/new_message.dart';
+import 'package:fanotifier/features/journals/presentation/openjournal.dart';
+import 'package:fanotifier/features/submissions/presentation/openpost.dart';
+import 'package:fanotifier/features/profile/presentation/post_shout.dart';
+import 'package:fanotifier/features/profile/presentation/profilejournals.dart';
+import 'package:fanotifier/features/settings/presentation/contacts_and_media_screen.dart';
+import 'package:fanotifier/features/settings/presentation/profile_info_screen.dart';
+import 'package:fanotifier/features/settings/presentation/profile_banner_screen.dart';
+import 'package:fanotifier/features/settings/presentation/avatar_management_screen.dart';
+import 'package:fanotifier/features/settings/presentation/fur_affinity_settings_widgets.dart';
+import 'package:fanotifier/shared/utils/fa_link_matcher.dart';
+import 'package:fanotifier/shared/utils/utils.dart';
+import 'package:fanotifier/shared/navigation/detachable_webview_route_registry.dart';
+import 'package:fanotifier/features/profile/domain/user_profile_action_key.dart';
+import 'package:fanotifier/features/profile/presentation/profile_banner_header.dart';
+import 'package:fanotifier/features/profile/presentation/profile_avatar_transparency_detector.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_controller.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_sliver_helpers.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_favorites_section.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_gallery_section.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_home_section.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_journals_section.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_scraps_section.dart';
+import 'package:fanotifier/features/profile/presentation/user_profile_shout_selection_controller.dart';
+import 'package:fanotifier/features/profile/presentation/profile_animated_media_visibility.dart';
+import 'package:fanotifier/core/preferences/translator_settings_provider.dart';
+import 'package:fanotifier/shared/translation/ios_scroll_recovery.dart';
+import 'package:fanotifier/shared/translation/native_translate_launcher.dart';
+import 'package:fanotifier/shared/translation/translation_service.dart';
+import 'package:fanotifier/shared/navigation/transparent_slide_page_route.dart';
 import 'package:provider/provider.dart';
-
-class _TransparentUserProfilePageRoute<T> extends PageRoute<T> {
-  _TransparentUserProfilePageRoute({
-    required this.builder,
-    super.settings,
-    super.requestFocus,
-    this.allowSnapshotting = true,
-    this.fullscreenDialog = false,
-    this.maintainState = true,
-    this.routeTransitionDuration = const Duration(milliseconds: 280),
-    this.routeReverseTransitionDuration = const Duration(milliseconds: 280),
-  });
-
-  final WidgetBuilder builder;
-  final bool allowSnapshotting;
-  @override
-  final bool fullscreenDialog;
-  @override
-  final bool maintainState;
-  final Duration routeTransitionDuration;
-  final Duration routeReverseTransitionDuration;
-
-  @override
-  bool get opaque => false;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  String? get barrierLabel => null;
-
-  @override
-  Duration get transitionDuration => routeTransitionDuration;
-
-  @override
-  Duration get reverseTransitionDuration => routeReverseTransitionDuration;
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    return builder(context);
-  }
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    return SlideTransition(
-      position: animation.drive(
-        Tween<Offset>(
-          begin: const Offset(1.0, 0.0),
-          end: Offset.zero,
-        ).chain(
-          CurveTween(curve: Curves.easeOutCubic),
-        ),
-      ),
-      child: child,
-    );
-  }
-}
+import 'package:fanotifier/core/analytics/app_analytics.dart';
+import 'package:fanotifier/core/analytics/app_screen.dart';
 
 class _ProfileTabScrollScope extends StatefulWidget {
   const _ProfileTabScrollScope({
@@ -118,27 +62,45 @@ class _ProfileTabScrollScope extends StatefulWidget {
     required this.tabIndex,
     required this.recoveryKey,
     required this.child,
+    this.onActiveChanged,
+    this.onMediaVisibilityChanged,
   });
 
   final TabController tabController;
   final int tabIndex;
   final int recoveryKey;
   final Widget child;
+  final ValueChanged<bool>? onActiveChanged;
+  final ValueChanged<bool>? onMediaVisibilityChanged;
 
   @override
-  State<_ProfileTabScrollScope> createState() => _ProfileTabScrollScopeState();
+  State<_ProfileTabScrollScope> createState() =>
+      _ProfileTabScrollScopeState();
 }
 
-class _ProfileTabScrollScopeState extends State<_ProfileTabScrollScope> {
+class _ProfileTabScrollScopeState extends State<_ProfileTabScrollScope>
+    with AutomaticKeepAliveClientMixin<_ProfileTabScrollScope> {
   late final ScrollController _inactiveScrollController;
   late bool _isActive;
+  late bool _isMediaVisible;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
     _inactiveScrollController = ScrollController();
     _isActive = widget.tabController.index == widget.tabIndex;
+    _isMediaVisible = _calculateMediaVisibility();
     widget.tabController.addListener(_handleTabChanged);
+    widget.tabController.animation?.addListener(_handleTabChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.onActiveChanged?.call(_isActive);
+        widget.onMediaVisibilityChanged?.call(_isMediaVisible);
+      }
+    });
   }
 
   @override
@@ -146,42 +108,127 @@ class _ProfileTabScrollScopeState extends State<_ProfileTabScrollScope> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.tabController != widget.tabController) {
       oldWidget.tabController.removeListener(_handleTabChanged);
+      oldWidget.tabController.animation?.removeListener(_handleTabChanged);
       widget.tabController.addListener(_handleTabChanged);
+      widget.tabController.animation?.addListener(_handleTabChanged);
     }
     _handleTabChanged();
   }
 
+  bool _calculateMediaVisibility() {
+    final animationValue =
+        widget.tabController.animation?.value ?? widget.tabController.index;
+    final distance = (animationValue - widget.tabIndex).abs();
+    return distance < 1.0 ||
+        (widget.tabController.indexIsChanging &&
+            widget.tabController.index == widget.tabIndex);
+  }
+
   void _handleTabChanged() {
     final isActive = widget.tabController.index == widget.tabIndex;
-    if (!mounted || _isActive == isActive) return;
+    final isMediaVisible = _calculateMediaVisibility();
+    if (!mounted ||
+        (_isActive == isActive && _isMediaVisible == isMediaVisible)) {
+      return;
+    }
+    final activeChanged = _isActive != isActive;
+    final mediaVisibilityChanged = _isMediaVisible != isMediaVisible;
     setState(() {
       _isActive = isActive;
+      _isMediaVisible = isMediaVisible;
     });
+    if (activeChanged) {
+      widget.onActiveChanged?.call(isActive);
+    }
+    if (mediaVisibilityChanged) {
+      widget.onMediaVisibilityChanged?.call(isMediaVisible);
+    }
   }
 
   @override
   void dispose() {
     widget.tabController.removeListener(_handleTabChanged);
+    widget.tabController.animation?.removeListener(_handleTabChanged);
     _inactiveScrollController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final nestedScrollController = PrimaryScrollController.of(context);
     final scrollController =
         _isActive ? nestedScrollController : _inactiveScrollController;
-    // TabBarView keeps neighboring pages mounted. Only the visible page may
-    // participate in NestedScrollView's vertical coordinator. Recreate the
-    // scroll subtree when its controller changes so Flutter creates the
-    // controller-specific ScrollPosition before attaching it.
-    return PrimaryScrollController(
-      controller: scrollController,
-      child: KeyedSubtree(
-        key: ValueKey<(ScrollController, int)>(
-          (scrollController, widget.recoveryKey),
+    return TickerMode(
+      enabled: TickerMode.valuesOf(context).enabled && _isMediaVisible,
+      child: PrimaryScrollController(
+        controller: scrollController,
+        child: KeyedSubtree(
+          key: ValueKey<(ScrollController, int)>(
+            (scrollController, widget.recoveryKey),
+          ),
+          child: widget.child,
         ),
-        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _EditProfileOption extends StatelessWidget {
+  const _EditProfileOption({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: furAffinitySettingsGroup,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Ink(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            border: Border.all(color: furAffinitySettingsDivider),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: furAffinitySettingsAccent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: furAffinitySettingsAccent, size: 23),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF8A8A8A),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -192,37 +239,51 @@ class UserProfileScreen extends StatefulWidget {
   final ProfileSection initialSection;
   final String? initialFolderUrl;
   final String? initialFolderName;
+  final VoidCallback? onProfileChanged;
   const UserProfileScreen({
-    Key? key,
+    super.key,
     required this.nickname,
-    this.initialSection = ProfileSection.Home,
+    this.initialSection = ProfileSection.home,
     this.initialFolderUrl,
     this.initialFolderName,
-  }) : super(key: key);
+    this.onProfileChanged,
+  });
 
   static Route<T> route<T>({
     required String nickname,
-    ProfileSection initialSection = ProfileSection.Home,
+    ProfileSection initialSection = ProfileSection.home,
     String? initialFolderUrl,
     String? initialFolderName,
+    VoidCallback? onProfileChanged,
     RouteSettings? settings,
     bool instant = false,
   }) {
-    final builder = (BuildContext context) => UserProfileScreen(
+    Widget builder(BuildContext context) => UserProfileScreen(
           nickname: nickname,
           initialSection: initialSection,
           initialFolderUrl: initialFolderUrl,
           initialFolderName: initialFolderName,
+          onProfileChanged: onProfileChanged,
         );
 
-    return _TransparentUserProfilePageRoute<T>(
-      settings: settings,
+    return TransparentSlidePageRoute<T>(
+      settings: settings ?? AnalyticsRouteSettings(_screenFor(initialSection)),
       builder: builder,
       routeTransitionDuration:
           instant ? Duration.zero : const Duration(milliseconds: 280),
       routeReverseTransitionDuration:
           instant ? Duration.zero : const Duration(milliseconds: 280),
     );
+  }
+
+  static AppScreen _screenFor(ProfileSection section) {
+    return switch (section) {
+      ProfileSection.home => AppScreens.profileHome,
+      ProfileSection.gallery => AppScreens.profileGallery,
+      ProfileSection.scraps => AppScreens.profileScraps,
+      ProfileSection.favs => AppScreens.profileFavorites,
+      ProfileSection.journals => AppScreens.profileJournals,
+    };
   }
 
   @override
@@ -242,6 +303,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
   void dispose() {
     _tabSettleTimer?.cancel();
     _scrollWebViewResumeTimer?.cancel();
+    _moveUpMediaProactiveTimer?.cancel();
     if (_webViewScrollOptimizationEnabled) {
       SchedulerBinding.instance.removeTimingsCallback(_handleFrameTimings);
     }
@@ -252,6 +314,17 @@ class UserProfileScreenState extends State<UserProfileScreen>
     _scrollController.dispose();
     _backSwipeOffsetNotifier.dispose();
     _showMoveUpFab.dispose();
+    _moveUpFabLift.dispose();
+    _moveUpMediaProactive.dispose();
+    _galleryDetailFetchesActive.dispose();
+    _webViewLoaded.dispose();
+    _isLoadingMoreShouts.dispose();
+    _shoutsRevision.dispose();
+    _watchRequestInFlight.dispose();
+    _isDeletingSelectedShouts.dispose();
+    _profileAvatarBorderVisible.dispose();
+    _profileNameRowKey.dispose();
+    _shoutSelectionController.dispose();
     DetachableWebViewRouteRegistry.unregister(this);
     routeObserver.unsubscribe(this);
     super.dispose();
@@ -268,20 +341,26 @@ class UserProfileScreenState extends State<UserProfileScreen>
 
   final GlobalKey<ProfileJournalsState> _journalsKey =
       GlobalKey<ProfileJournalsState>();
-  final GlobalKey<UserDescriptionWebViewState> _webViewKey =
+  GlobalKey<UserDescriptionWebViewState> _webViewKey =
       GlobalKey<UserDescriptionWebViewState>();
+  final GlobalKey<ProfileAnimatedMediaVisibilityState>
+      _descriptionMediaVisibilityKey =
+      GlobalKey<ProfileAnimatedMediaVisibilityState>();
+  final GlobalKey<ProfileAnimatedMediaVisibilityState>
+      _avatarMediaVisibilityKey =
+      GlobalKey<ProfileAnimatedMediaVisibilityState>();
+  int _profileMediaRevision = 0;
 
-  late final UserProfileApiService _api;
-  final SfwModePreference _sfwModePreference = SfwModePreference();
+  late final UserProfileRepository _profileRepository;
+  late final UserProfileController _profileController;
+  final ProfileAvatarTransparencyDetector _avatarTransparencyDetector =
+      const ProfileAvatarTransparencyDetector();
   final TranslationService _translationService = TranslationService.instance;
-
-  bool _sfwEnabled = true;
+  final UserProfileShoutSelectionController _shoutSelectionController =
+      UserProfileShoutSelectionController();
 
   Future<void> _loadSfwEnabled() async {
-    final sfwEnabled = await _sfwModePreference.loadSfwEnabled();
-    setState(() {
-      _sfwEnabled = sfwEnabled;
-    });
+    await _profileController.loadSfwEnabled();
   }
 
   Future<void> _handleDescriptionLongPress(
@@ -309,10 +388,13 @@ class UserProfileScreenState extends State<UserProfileScreen>
     ).whenComplete(() {
       _suppressNextRouteDetach = false;
     });
+    if (!mounted) return;
     if (selected == 'copy') {
       final plainText = await _webViewKey.currentState?.getPlainText();
+      if (!mounted) return;
       if (plainText != null) {
         await Clipboard.setData(ClipboardData(text: plainText));
+        if (!mounted) return;
         showAppSnackBar(context, 'Text copied to clipboard',
             backgroundColor: Colors.green);
       }
@@ -320,39 +402,24 @@ class UserProfileScreenState extends State<UserProfileScreen>
       await Navigator.push(
         context,
         MaterialPageRoute(
+          settings:
+              const AnalyticsRouteSettings(AppScreens.documentViewer),
           builder: (context) => UserDescriptionWebViewScreen(
-            sanitizedUsername: sanitizedUsername,
-            initialHtml: userDescription,
+            sanitizedUsername: _profileController.sanitizedUsername,
+            initialHtml: _profileController.userDescription,
           ),
         ),
       );
     }
   }
 
-  String _selectedFolderName = 'Main Gallery';
-  String _selectedFolderUrl = '';
-  List<FaFolder> _allFolders = [];
-
-  UserProfileParsed? _profileParsed;
-
-  String? get profileBannerUrl => _profileParsed?.profileBannerUrl;
-  String? get profileImageUrl => _profileParsed?.profileImageUrl;
-  String? get profileDisplayName => _profileParsed?.profileDisplayName;
-  String? get profileUserNamePart => _profileParsed?.profileUserNamePart;
-  String? get symbolUsername => _profileParsed?.symbolUsername;
-  String? get username => _profileParsed?.username;
-  String? get userTitle => _profileParsed?.userTitle;
-  String? get registrationDate => _profileParsed?.registrationDate;
-  String? get userDescription => _profileParsed?.userDescription;
-  bool get hasRealUserProfile => _profileParsed?.hasRealUserProfile ?? true;
-
   String _profileTranslationSourceText() {
-    return _translationService.plainTextFromHtml(userDescription ?? '');
+    return _translationService
+        .plainTextFromHtml(_profileController.userDescription ?? '');
   }
 
-  Future<void> _openProfileTranslation(
-    TranslatorSettingsProvider settings,
-  ) async {
+  Future<void> _openProfileTranslation() async {
+    final settings = context.read<TranslatorSettingsProvider>();
     final webViewText = await _webViewKey.currentState?.getPlainText();
     await NativeTranslateLauncher.open(
       webViewText?.trim().isNotEmpty == true
@@ -362,94 +429,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
     );
   }
 
-  bool get isClassicMarkup => _profileParsed?.isClassicMarkup ?? false;
-  bool get acceptingTrades => _profileParsed?.acceptingTrades ?? false;
-  bool get acceptingCommissions =>
-      _profileParsed?.acceptingCommissions ?? false;
-
-  List<String> get userIconBeforeUrls =>
-      _profileParsed?.userIconBeforeUrls ?? const [];
-  List<String> get userIconAfterUrls =>
-      _profileParsed?.userIconAfterUrls ?? const [];
-
-  int? get views => _profileParsed?.views;
-  int? get submissions => _profileParsed?.submissions;
-  int? get favs => _profileParsed?.favs;
-  int? get commentsEarned => _profileParsed?.commentsEarned;
-  int? get commentsMade => _profileParsed?.commentsMade;
-  int? get journals => _profileParsed?.journals;
-
-  bool get isWatching => _profileParsed?.isWatching ?? false;
-  String? get watchLink => _profileParsed?.watchLink;
-  String? get unwatchLink => _profileParsed?.unwatchLink;
-  String? get unblockLink => _profileParsed?.unblockLink;
-  String? get blockLink => _profileParsed?.blockLink;
-  bool get isBlocked => _profileParsed?.isBlocked ?? false;
-  bool get blockUsesPost => _profileParsed?.blockUsesPost ?? false;
-  bool get unblockUsesPost => _profileParsed?.unblockUsesPost ?? false;
-
-  String? get featuredImageUrl => _profileParsed?.featuredImageUrl;
-  String? get featuredImageTitle => _profileParsed?.featuredImageTitle;
-  String? get featuredPostNumber => _profileParsed?.featuredPostNumber;
-
-  String? get userProfileImageUrl => _profileParsed?.userProfileImageUrl;
-  String? get userProfilePostNumber => _profileParsed?.userProfilePostNumber;
-  String? get userProfileTexts => _profileParsed?.userProfileTexts;
-
-  List<Map<String, String>> get contactInformationLinks =>
-      _profileParsed?.contactInformationLinks ?? const [];
-
-  List<UserLink> get recentWatchers =>
-      _profileParsed?.recentWatchers ?? const [];
-  int get recentWatchersCount => _profileParsed?.recentWatchersCount ?? 0;
-
-  List<UserLink> get recentlyWatched =>
-      _profileParsed?.recentlyWatched ?? const [];
-  int get recentlyWatchedCount => _profileParsed?.recentlyWatchedCount ?? 0;
-
-  List<Shout> get shouts => _profileParsed?.shouts ?? <Shout>[];
-  String? get shoutPaginationKey => _profileParsed?.shoutPaginationKey;
-  int get currentShoutPage => _profileParsed?.currentShoutPage ?? 1;
-  int get totalShoutPages => _profileParsed?.totalShoutPages ?? 1;
-
-  bool get isOwnProfile => _profileParsed?.isOwnProfile ?? false;
-
-  void _onFoldersParsed(List<FaFolder> folders) {
-    setState(() {
-      if (_selectedFolderUrl.isNotEmpty) {
-        final matchingFolder = folders.firstWhere(
-          (folder) => areFaFolderUrlsEquivalent(folder.url, _selectedFolderUrl),
-          orElse: () =>
-              FaFolder(name: _selectedFolderName, url: _selectedFolderUrl),
-        );
-        _selectedFolderName = matchingFolder.name;
-        if (!areFaFolderUrlsEquivalent(
-            matchingFolder.url, _selectedFolderUrl)) {
-          _selectedFolderUrl = matchingFolder.url;
-        }
-      } else if (folders.isNotEmpty) {
-        final mainGallery = folders.firstWhere(
-          (f) => f.name == 'Main Gallery',
-          orElse: () => folders.first,
-        );
-        _selectedFolderName = mainGallery.name;
-      }
-
-      _allFolders = folders;
-    });
-  }
-
-  void _onFolderSelected(FaFolder folder) {
-    setState(() {
-      _selectedFolderName = folder.name;
-      _selectedFolderUrl = folder.url;
-    });
-  }
-
-  String sanitizedUsername = '';
-  bool isLoading = true;
-  bool _webViewLoaded = false;
-  String errorMessage = '';
+  final ValueNotifier<bool> _webViewLoaded = ValueNotifier<bool>(false);
 
   static const double sliverAppBarExpandedHeight = 120.0;
   static const double sliverAppBarMinHeight = kToolbarHeight - 80.0; // 56.0
@@ -468,10 +448,16 @@ class UserProfileScreenState extends State<UserProfileScreen>
   static const double _edgeBackSwipeTriggerWidth = 62.0;
   static const double _edgeBackSwipeMinDistance = 72.0;
   static const double _edgeBackSwipeMinVelocity = 700.0;
+  static const double _bulkSelectionMoveUpGap = 8.0;
+  static const double _moveUpFabDefaultBottomSpacing = 16.0;
   static const bool _webViewScrollOptimizationEnabled = false;
 
   late ScrollController _scrollController;
   late final ValueNotifier<bool> _showMoveUpFab = ValueNotifier<bool>(false);
+  late final ValueNotifier<double> _moveUpFabLift =
+      ValueNotifier<double>(0.0);
+  final ValueNotifier<bool> _moveUpMediaProactive =
+      ValueNotifier<bool>(false);
   late final ValueNotifier<double> _backSwipeOffsetNotifier =
       ValueNotifier<double>(0.0);
   late final AnimationController _backSwipeAnimationController;
@@ -484,14 +470,26 @@ class UserProfileScreenState extends State<UserProfileScreen>
   static const Duration _scrollWebViewResumeDelay = Duration(milliseconds: 50);
   Timer? _tabSettleTimer;
   Timer? _scrollWebViewResumeTimer;
+  Timer? _moveUpMediaProactiveTimer;
   final Set<ProfileSection> _lazyLoadedSections = <ProfileSection>{};
+  final Set<ProfileSection> _bulkSelectionActiveSections = <ProfileSection>{};
+  final Map<ProfileSection, double> _bulkSelectionBarHeights =
+      <ProfileSection, double>{};
 
   int _previousIndex = 0;
 
-  bool isLoadingMoreShouts = false;
-  bool _isShoutSelectionMode = false;
-  bool _isDeletingSelectedShouts = false;
+  final ValueNotifier<bool> _isLoadingMoreShouts =
+      ValueNotifier<bool>(false);
+  final ValueNotifier<int> _shoutsRevision = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _isDeletingSelectedShouts =
+      ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _watchRequestInFlight =
+      ValueNotifier<bool>(false);
   bool _isDraggingBackFromEdge = false;
+  bool _isHomeTabMediaVisible = true;
+  bool _isGalleryTabActive = false;
+  bool _isProfileRouteCurrent = true;
+  late final ValueNotifier<bool> _galleryDetailFetchesActive;
   bool _isProfileWebViewDetached = false;
   bool _suppressNextRouteDetach = false;
   bool _didTemporarilyRestorePreviousForSwipe = false;
@@ -500,7 +498,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
   int _frameTimingCount = 0;
   int _frameTimingTotalMicros = 0;
   int _iosScrollRecoveryKey = IosScrollRecovery.revision;
-  bool _shouldShowProfileAvatarBorder = false;
+  final ValueNotifier<bool> _profileAvatarBorderVisible =
+      ValueNotifier<bool>(false);
   String? _profileAvatarTransparencyCheckedUrl;
   int _profileAvatarTransparencyCheckGeneration = 0;
   double _backDragStartX = 0.0;
@@ -508,28 +507,28 @@ class UserProfileScreenState extends State<UserProfileScreen>
 
   double get _backSwipeOffset => _backSwipeOffsetNotifier.value;
   set _backSwipeOffset(double value) => _backSwipeOffsetNotifier.value = value;
+  bool get _isShoutSelectionMode =>
+      _shoutSelectionController.isSelectionMode;
 
   @override
   void initState() {
     super.initState();
     DetachableWebViewRouteRegistry.register(this);
 
-    _api = UserProfileApiService();
+    final profileRepository = context.read<UserProfileRepository>();
+    _profileRepository = profileRepository;
+    _profileController = UserProfileController(
+      repository: profileRepository,
+      nickname: widget.nickname,
+    );
     if (_webViewScrollOptimizationEnabled) {
       SchedulerBinding.instance.addTimingsCallback(_handleFrameTimings);
     }
     IosScrollRecovery.addListener(_handleIosScrollRecovery);
 
-    if (widget.initialFolderUrl != null &&
-        widget.initialFolderUrl!.isNotEmpty) {
-      _selectedFolderUrl = widget.initialFolderUrl!;
-      _selectedFolderName = widget.initialFolderName ?? _selectedFolderName;
+    if (widget.initialSection != ProfileSection.home) {
+      _webViewLoaded.value = true;
     }
-    if (widget.initialSection != ProfileSection.Home) {
-      _webViewLoaded = true;
-    }
-
-    _loadSfwEnabled();
 
     _scrollController = ScrollController();
     _scrollController.addListener(_onProfileScroll);
@@ -538,6 +537,14 @@ class UserProfileScreenState extends State<UserProfileScreen>
       length: ProfileSection.values.length,
       vsync: this,
       initialIndex: widget.initialSection.index,
+    );
+    _isHomeTabMediaVisible = widget.initialSection == ProfileSection.home;
+    _isGalleryTabActive = widget.initialSection == ProfileSection.gallery;
+    _galleryDetailFetchesActive = ValueNotifier<bool>(_isGalleryTabActive);
+    appAnalytics.logScreen(
+      UserProfileScreen._screenFor(
+        ProfileSection.values[_tabController.index],
+      ),
     );
     _backSwipeAnimationController = AnimationController(vsync: this)
       ..addListener(_onBackSwipeAnimationTick)
@@ -555,8 +562,14 @@ class UserProfileScreenState extends State<UserProfileScreen>
 
       // Tab finished changing; schedule lazy-load for the final tab.
       _scheduleLazyLoadForIndex(_tabController.index);
+      _updateMoveUpFabLift();
 
       if (_previousIndex != _tabController.index) {
+        appAnalytics.logScreen(
+          UserProfileScreen._screenFor(
+            ProfileSection.values[_tabController.index],
+          ),
+        );
         final double appBarHeight =
             sliverAppBarExpandedHeight - sliverAppBarMinHeight;
         final double targetOffset =
@@ -574,8 +587,6 @@ class UserProfileScreenState extends State<UserProfileScreen>
       }
     });
 
-    sanitizedUsername = _sanitizeUsername(widget.nickname);
-
     _initAsyncFetch();
   }
 
@@ -584,11 +595,15 @@ class UserProfileScreenState extends State<UserProfileScreen>
     if (_suppressNextRouteDetach) {
       return;
     }
+    _isProfileRouteCurrent = false;
+    _updateGalleryDetailFetchActivity();
     _setRouteWebViewDetached(true);
   }
 
   @override
   void didPopNext() {
+    _isProfileRouteCurrent = true;
+    _updateGalleryDetailFetchActivity();
     _setRouteWebViewDetached(false);
   }
 
@@ -710,9 +725,98 @@ class UserProfileScreenState extends State<UserProfileScreen>
     }
   }
 
+  void _onBulkSelectionLayoutChanged(
+    ProfileSection section,
+    bool active,
+    double barHeight,
+  ) {
+    if (active) {
+      _bulkSelectionActiveSections.add(section);
+      if (barHeight > 0) {
+        _bulkSelectionBarHeights[section] = barHeight;
+      }
+    } else {
+      _bulkSelectionActiveSections.remove(section);
+      _bulkSelectionBarHeights.remove(section);
+    }
+    _updateMoveUpFabLift();
+  }
+
+  void _updateMoveUpFabLift() {
+    final section = ProfileSection.values[_tabController.index];
+    final active = _bulkSelectionActiveSections.contains(section);
+    final barHeight = _bulkSelectionBarHeights[section] ?? 0.0;
+    final lift = active && barHeight > 0
+        ? max(
+            0.0,
+            barHeight +
+                _bulkSelectionMoveUpGap -
+                _moveUpFabDefaultBottomSpacing,
+          )
+        : 0.0;
+    if ((_moveUpFabLift.value - lift).abs() > 0.1) {
+      _moveUpFabLift.value = lift;
+    }
+  }
+
   Future<void> _initAsyncFetch() async {
     await _loadSfwEnabled();
+    if (!mounted) {
+      return;
+    }
     await _fetchUserProfile();
+  }
+
+  void _handleHomeTabMediaVisibility(bool visible) {
+    if (_isHomeTabMediaVisible == visible) {
+      return;
+    }
+    _isHomeTabMediaVisible = visible;
+    final state = _webViewKey.currentState;
+    if (state == null) {
+      return;
+    }
+    if (visible) {
+      unawaited(
+        state.resumeGifPlayback(
+          reason: UserDescriptionWebViewPauseReason.tab,
+        ),
+      );
+    } else {
+      unawaited(
+        state.pauseGifPlayback(
+          reason: UserDescriptionWebViewPauseReason.tab,
+        ),
+      );
+    }
+  }
+
+  void _handleGalleryTabActivity(bool active) {
+    if (_isGalleryTabActive == active) return;
+    _isGalleryTabActive = active;
+    _updateGalleryDetailFetchActivity();
+  }
+
+  void _updateGalleryDetailFetchActivity() {
+    _galleryDetailFetchesActive.value =
+        _isGalleryTabActive && _isProfileRouteCurrent;
+  }
+
+  void _resumeTopMediaForMoveUp() {
+    _moveUpMediaProactiveTimer?.cancel();
+    _moveUpMediaProactive.value = true;
+    _moveUpMediaProactiveTimer = Timer(
+      const Duration(milliseconds: 450),
+      () => _moveUpMediaProactive.value = false,
+    );
+    _avatarMediaVisibilityKey.currentState?.resumeProactively();
+    _descriptionMediaVisibilityKey.currentState?.resumeProactively();
+    unawaited(
+      _webViewKey.currentState?.resumeGifPlayback(
+            reason: UserDescriptionWebViewPauseReason.visibility,
+          ) ??
+          Future<void>.value(),
+    );
   }
 
   Future<bool> _attemptCloseProfileScreen({
@@ -993,122 +1097,149 @@ class UserProfileScreenState extends State<UserProfileScreen>
 
   IconData _getIconForSection(ProfileSection section) {
     switch (section) {
-      case ProfileSection.Home:
+      case ProfileSection.home:
         return Icons.home;
-      case ProfileSection.Gallery:
+      case ProfileSection.gallery:
         return Icons.photo;
-      case ProfileSection.Scraps:
+      case ProfileSection.scraps:
         return Icons.collections_bookmark;
-      case ProfileSection.Favs:
+      case ProfileSection.favs:
         return Icons.favorite;
-      case ProfileSection.Journals:
+      case ProfileSection.journals:
         return Icons.book;
     }
   }
 
   String _getTabTitle(ProfileSection section) {
     switch (section) {
-      case ProfileSection.Home:
+      case ProfileSection.home:
         return 'Home';
-      case ProfileSection.Gallery:
+      case ProfileSection.gallery:
         return 'Gallery';
-      case ProfileSection.Scraps:
+      case ProfileSection.scraps:
         return 'Scraps';
-      case ProfileSection.Favs:
+      case ProfileSection.favs:
         return 'Favs';
-      case ProfileSection.Journals:
+      case ProfileSection.journals:
         return 'Journals';
     }
   }
 
-  Future<void> _sendWatchUnwatchRequest(String urlPath,
+  Future<WatchUnwatchResult> _sendWatchUnwatchRequest(String urlPath,
       {required bool shouldWatch}) async {
-    final result = await _api.sendWatchUnwatchRequest(
-      urlPath,
+    final result = await _profileRepository.updateWatchState(
+      urlPath: urlPath,
       shouldWatch: shouldWatch,
-      sfwEnabled: _sfwEnabled,
+      sfwEnabled: _profileController.sfwEnabled,
     );
-
-    if (result.missingCookies) {
-      debugPrint('No cookies found. User might not be logged in.');
-      showAppSnackBar(context, 'Please log in to perform this action.',
-          backgroundColor: Colors.red);
-      return;
-    }
 
     if (result.success) {
       debugPrint('${shouldWatch ? 'Watch' : 'Unwatch'} action successful.');
-
-      setState(() {
-        _profileParsed?.isWatching = shouldWatch;
-      });
-
-      showAppSnackBar(
-        context,
-        '${shouldWatch ? 'Now watching $username' : 'Stopped watching $username'}',
-        backgroundColor: Colors.green,
-      );
+      _profileController.setWatching(shouldWatch);
     } else if (result.error != null) {
       debugPrint(
           'Error during ${shouldWatch ? 'watch' : 'unwatch'}: ${result.error}');
-      showAppSnackBar(
-        context,
-        'An error occurred while trying to ${shouldWatch ? 'watch' : 'unwatch'} user.',
-        backgroundColor: Colors.red,
-      );
     } else {
       debugPrint(
           'Failed to ${shouldWatch ? 'watch' : 'unwatch'}. Status code: ${result.statusCode}');
-      showAppSnackBar(
-        context,
-        'Failed to ${shouldWatch ? 'watch' : 'unwatch'} user.',
-        backgroundColor: Colors.red,
+    }
+    return result;
+  }
+
+  void _showWatchOutcomeSnackBar(WatchUnwatchResult result,
+      {required bool shouldWatch}) {
+    final messenger = rootMessengerKey.currentState;
+    if (messenger == null) return;
+    if (result.missingCookies) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Please log in to perform this action.'),
+          backgroundColor: Colors.red,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } else if (result.success) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            shouldWatch
+                ? 'Now watching ${_profileController.username}'
+                : 'Stopped watching ${_profileController.username}',
+          ),
+          backgroundColor: Colors.green,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } else if (result.error != null) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+              'An error occurred while trying to ${shouldWatch ? 'watch' : 'unwatch'} user.'),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } else {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Failed to ${shouldWatch ? 'watch' : 'unwatch'} user.'),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 2),
+        ),
       );
     }
   }
 
   Future<void> _handleWatchButtonPressed() async {
-    if (isWatching) {
-      if (unwatchLink == null) {
-        debugPrint('Unwatch link not available.');
-        return;
+    if (_watchRequestInFlight.value) return;
+    _watchRequestInFlight.value = true;
+    WatchUnwatchResult? result;
+    final shouldWatch = !_profileController.isWatching;
+    try {
+      if (_profileController.isWatching) {
+        if (_profileController.unwatchLink == null) {
+          debugPrint('Unwatch link not available.');
+          return;
+        }
+        result = await _sendWatchUnwatchRequest(
+          _profileController.unwatchLink!,
+          shouldWatch: false,
+        );
+        await _fetchUserProfile();
+      } else {
+        if (_profileController.watchLink == null) {
+          debugPrint('Watch link not available.');
+          return;
+        }
+        result = await _sendWatchUnwatchRequest(
+          _profileController.watchLink!,
+          shouldWatch: true,
+        );
+        await _fetchUserProfile();
       }
-      await _sendWatchUnwatchRequest(unwatchLink!, shouldWatch: false);
-      _fetchUserProfile();
-    } else {
-      if (watchLink == null) {
-        debugPrint('Watch link not available.');
-        return;
+    } finally {
+      if (mounted) {
+        _watchRequestInFlight.value = false;
       }
-      await _sendWatchUnwatchRequest(watchLink!, shouldWatch: true);
-      _fetchUserProfile();
     }
+    _showWatchOutcomeSnackBar(result, shouldWatch: shouldWatch);
   }
 
-  int get _selectedShoutCount => shouts.where((shout) => shout.selected).length;
-
   void _toggleShoutSelectionMode() {
-    setState(() {
-      final nextValue = !_isShoutSelectionMode;
-      _isShoutSelectionMode = nextValue;
-      if (!nextValue) {
-        for (final shout in shouts) {
-          shout.selected = false;
-        }
-      }
-    });
+    _shoutSelectionController.toggleMode();
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void exitShoutSelectionMode() {
     if (!_isShoutSelectionMode) {
       return;
     }
-    setState(() {
-      _isShoutSelectionMode = false;
-      for (final shout in shouts) {
-        shout.selected = false;
-      }
-    });
+    _shoutSelectionController.exitSelectionMode();
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _toggleShoutSelection(Shout shout) {
@@ -1116,18 +1247,21 @@ class UserProfileScreenState extends State<UserProfileScreen>
       return;
     }
 
-    setState(() {
-      shout.selected = !shout.selected;
-    });
+    _shoutSelectionController.toggle(shout);
   }
 
-  Future<bool> _showDeleteShoutsDialog(List<Shout> shoutsToDelete) async {
+  Future<bool> _showDeleteShoutsDialog(
+    List<Shout> shoutsToDelete, {
+    bool ownShoutOnOtherProfile = false,
+  }) async {
     final bool isSingle = shoutsToDelete.length == 1;
     final String title =
         isSingle ? 'Confirm deletion' : 'Delete selected shouts';
-    final String message = isSingle
-        ? 'Are you sure you want to delete shout from ${shoutsToDelete.first.username}?'
-        : 'Are you sure you want to delete ${shoutsToDelete.length} selected shouts?';
+    final String message = ownShoutOnOtherProfile
+        ? 'Are you sure you want to delete your shout from this profile?'
+        : isSingle
+            ? 'Are you sure you want to delete shout from ${shoutsToDelete.first.username}?'
+            : 'Are you sure you want to delete ${shoutsToDelete.length} selected shouts?';
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1253,12 +1387,14 @@ class UserProfileScreenState extends State<UserProfileScreen>
   }
 
   Future<void> _confirmDeleteSelectedShouts() async {
-    if (!isOwnProfile || _isDeletingSelectedShouts) {
+    if (!_profileController.isOwnProfile ||
+        _isDeletingSelectedShouts.value) {
       return;
     }
 
-    final selectedShouts =
-        shouts.where((shout) => shout.selected).toList(growable: false);
+    final selectedShouts = _shoutSelectionController.selectedShouts(
+      _profileController.shouts,
+    );
     if (selectedShouts.isEmpty) {
       return;
     }
@@ -1272,13 +1408,80 @@ class UserProfileScreenState extends State<UserProfileScreen>
   }
 
   Future<void> _confirmDeleteShout(int index, Shout shout) async {
-    if (!isOwnProfile) {
+    final canDeleteOwnShoutOnOtherProfile =
+        !_profileController.isOwnProfile && shout.ownShoutDeleteUrl != null;
+    if (!_profileController.isOwnProfile &&
+        !canDeleteOwnShoutOnOtherProfile) {
       return;
     }
 
-    final confirmed = await _showDeleteShoutsDialog([shout]);
+    final confirmed = await _showDeleteShoutsDialog(
+      [shout],
+      ownShoutOnOtherProfile: canDeleteOwnShoutOnOtherProfile,
+    );
     if (confirmed) {
-      await _deleteShout(index, shout);
+      if (canDeleteOwnShoutOnOtherProfile) {
+        await _deleteOwnShoutFromOtherProfile(shout);
+      } else {
+        await _deleteShout(index, shout);
+      }
+    }
+  }
+
+  Future<void> _deleteOwnShoutFromOtherProfile(Shout shout) async {
+    if (_isDeletingSelectedShouts.value || shout.ownShoutDeleteUrl == null) {
+      return;
+    }
+
+    final loadedProfilePage = _profileController.currentShoutPage;
+    _isDeletingSelectedShouts.value = true;
+
+    try {
+      final result = await _profileRepository.deleteOwnShoutFromProfile(
+        shout: shout,
+        sanitizedProfileUsername: _profileController.sanitizedUsername,
+        sfwEnabled: _profileController.sfwEnabled,
+      );
+      if (!mounted) return;
+
+      if (result.missingCookies) {
+        showAppSnackBar(
+          context,
+          'Please log in to perform this action.',
+          backgroundColor: Colors.red,
+        );
+      } else if (result.success) {
+        showAppSnackBar(
+          context,
+          'Shout deleted.',
+          backgroundColor: Colors.green,
+        );
+        await _fetchUserProfile();
+        await _restoreLoadedShoutPages(loadedProfilePage);
+      } else if (result.error != null) {
+        showAppSnackBar(
+          context,
+          'The delete result could not be confirmed. Refresh the profile before trying again.',
+          backgroundColor: Colors.red,
+        );
+      } else {
+        showAppSnackBar(
+          context,
+          'Failed to delete shout.',
+          backgroundColor: Colors.red,
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        'The delete result could not be confirmed. Refresh the profile before trying again.',
+        backgroundColor: Colors.red,
+      );
+    } finally {
+      if (mounted) {
+        _isDeletingSelectedShouts.value = false;
+      }
     }
   }
 
@@ -1287,23 +1490,23 @@ class UserProfileScreenState extends State<UserProfileScreen>
   }
 
   Future<void> _deleteShouts(List<Shout> shoutsToDelete) async {
-    if (shoutsToDelete.isEmpty || _isDeletingSelectedShouts) {
+    if (shoutsToDelete.isEmpty || _isDeletingSelectedShouts.value) {
       return;
     }
 
-    final loadedProfilePage = currentShoutPage;
+    final loadedProfilePage = _profileController.currentShoutPage;
 
-    setState(() {
-      _isDeletingSelectedShouts = true;
-    });
+    _isDeletingSelectedShouts.value = true;
 
     try {
-      final resolvedShouts = await _api.resolveControlsShouts(
+      final deletionResult = await _profileRepository.deleteShouts(
         shouts: shoutsToDelete,
-        sfwEnabled: _sfwEnabled,
+        sfwEnabled: _profileController.sfwEnabled,
       );
 
-      if (resolvedShouts.length != shoutsToDelete.length) {
+      if (!mounted) return;
+      if (deletionResult.status ==
+          UserProfileShoutDeletionStatus.unmatched) {
         showAppSnackBar(
           context,
           "Failed to match one or more selected shouts on the controls page.",
@@ -1312,37 +1515,12 @@ class UserProfileScreenState extends State<UserProfileScreen>
         return;
       }
 
-      final shoutIdsByPage = <int, List<String>>{};
-      for (final resolvedShout in resolvedShouts) {
-        shoutIdsByPage.putIfAbsent(resolvedShout.page, () => <String>[]);
-        shoutIdsByPage[resolvedShout.page]!.add(resolvedShout.id);
-      }
-
-      final pages = shoutIdsByPage.keys.toList()
-        ..sort((a, b) => b.compareTo(a));
-      bool anySuccess = false;
-      DeleteShoutResult? failedResult;
-
-      for (final page in pages) {
-        final result = await _api.deleteShouts(
-          shoutIds: shoutIdsByPage[page]!,
-          sfwEnabled: _sfwEnabled,
-          page: page,
-        );
-
-        if (result.success) {
-          anySuccess = true;
-          continue;
-        }
-
-        failedResult = result;
-        break;
-      }
-
-      if (failedResult?.missingCookies == true) {
+      if (deletionResult.status ==
+          UserProfileShoutDeletionStatus.missingCookies) {
         showAppSnackBar(context, "Please log in to perform this action.",
             backgroundColor: Colors.red);
-      } else if (failedResult == null) {
+      } else if (deletionResult.status ==
+          UserProfileShoutDeletionStatus.success) {
         final deletedCount = shoutsToDelete.length;
         showAppSnackBar(
           context,
@@ -1351,50 +1529,41 @@ class UserProfileScreenState extends State<UserProfileScreen>
               : "$deletedCount shouts deleted.",
           backgroundColor: Colors.green,
         );
-        setState(() {
-          _isShoutSelectionMode = false;
-          for (final shout in shouts) {
-            shout.selected = false;
-          }
-        });
+        exitShoutSelectionMode();
         await _fetchUserProfile();
         await _restoreLoadedShoutPages(loadedProfilePage);
-      } else if (anySuccess) {
+      } else if (deletionResult.status ==
+          UserProfileShoutDeletionStatus.partialFailure) {
         showAppSnackBar(
           context,
           "Some selected shouts were deleted, but one page failed.",
           backgroundColor: Colors.red,
         );
-        setState(() {
-          _isShoutSelectionMode = false;
-          for (final shout in shouts) {
-            shout.selected = false;
-          }
-        });
+        exitShoutSelectionMode();
         await _fetchUserProfile();
         await _restoreLoadedShoutPages(loadedProfilePage);
-      } else if (failedResult.error != null) {
-        showAppSnackBar(context, "Error: ${failedResult.error}",
+      } else if (deletionResult.error != null) {
+        showAppSnackBar(context, "Error: ${deletionResult.error}",
             backgroundColor: Colors.red);
       } else {
         showAppSnackBar(context, "Failed to delete shout.",
             backgroundColor: Colors.red);
       }
     } catch (e) {
+      if (!mounted) return;
       showAppSnackBar(context, "Error: $e", backgroundColor: Colors.red);
     } finally {
       if (mounted) {
-        setState(() {
-          _isDeletingSelectedShouts = false;
-        });
+        _isDeletingSelectedShouts.value = false;
       }
     }
   }
 
   Future<void> _restoreLoadedShoutPages(int targetPage) async {
     while (mounted &&
-        currentShoutPage < targetPage &&
-        currentShoutPage < totalShoutPages) {
+        _profileController.currentShoutPage < targetPage &&
+        _profileController.currentShoutPage <
+            _profileController.totalShoutPages) {
       await _loadMoreShouts();
     }
   }
@@ -1402,6 +1571,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
   Future<void> _launchURL(String url) async {
     if (!await tryLaunchExternalUrl(url)) {
       debugPrint('Could not launch $url');
+      if (!mounted) return;
       showAppSnackBar(context, 'Could not launch URL: $url',
           backgroundColor: Colors.red);
     }
@@ -1418,7 +1588,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
           context,
           UserProfileScreen.route(
             nickname: target.username!,
-            initialSection: ProfileSection.Gallery,
+            initialSection: ProfileSection.gallery,
           ),
         );
         return;
@@ -1436,9 +1606,19 @@ class UserProfileScreenState extends State<UserProfileScreen>
           context,
           UserProfileScreen.route(
             nickname: tappedUsername,
-            initialSection: ProfileSection.Gallery,
+            initialSection: ProfileSection.gallery,
             initialFolderUrl: folderUrl,
             initialFolderName: folderName,
+          ),
+        );
+        return;
+      case FALinkTargetType.scraps:
+        exitShoutSelectionMode();
+        Navigator.push(
+          context,
+          UserProfileScreen.route(
+            nickname: target.username!,
+            initialSection: ProfileSection.scraps,
           ),
         );
         return;
@@ -1455,7 +1635,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
           context,
           UserProfileScreen.route(
             nickname: target.username!,
-            initialSection: ProfileSection.Journals,
+            initialSection: ProfileSection.journals,
           ),
         );
         return;
@@ -1463,6 +1643,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
         Navigator.push(
           context,
           MaterialPageRoute(
+            settings:
+                const AnalyticsRouteSettings(AppScreens.journalDetails),
             builder: (context) => OpenJournal(uniqueNumber: target.journalId!),
           ),
         );
@@ -1483,127 +1665,115 @@ class UserProfileScreenState extends State<UserProfileScreen>
   }
 
   /// Fetches the user's profile data from FurAffinity.
-  Future<void> _fetchUserProfile() async {
+  Future<void> _fetchUserProfile({bool afterEdit = false}) async {
     try {
-      final payload = await _api.fetchProfile(
-        nickname: widget.nickname,
-        sfwEnabled: _sfwEnabled,
-      );
+      final previousDescription = _profileController.userDescription;
+      final previousMediaUrls = <String?>[
+        _profileController.profileImageUrl,
+        _profileController.profileBannerUrl,
+      ];
+      if (afterEdit) await _evictProfileMedia(previousMediaUrls);
+      final result = await _profileController.loadProfile(widget.nickname);
+      if (afterEdit) {
+        await _evictProfileMedia([
+          result.parsed.profileImageUrl,
+          result.parsed.profileBannerUrl,
+        ]);
+      }
+      if (!mounted) return;
 
-      sanitizedUsername = payload.sanitizedUsername;
-
-      final parsed = await compute(parseUserProfileHtml, payload.htmlBody);
-      final bool shouldShowDescription = parsed.hasRealUserProfile &&
-          parsed.userDescription != null &&
-          parsed.userDescription!.trim().isNotEmpty;
-
+      final rebuildDescription =
+          afterEdit || previousDescription != result.parsed.userDescription;
+      final wasWebViewLoaded = _webViewLoaded.value;
       setState(() {
-        _profileParsed = parsed;
-        _webViewLoaded = shouldShowDescription ? _webViewLoaded : true;
-        isLoading = false;
+        if (rebuildDescription) {
+          _webViewKey = GlobalKey<UserDescriptionWebViewState>();
+        }
+        if (afterEdit) _profileMediaRevision++;
       });
-      _updateProfileAvatarTransparency(parsed.profileImageUrl);
+      _webViewLoaded.value = result.shouldShowDescription
+          ? (rebuildDescription ? false : wasWebViewLoaded)
+          : true;
+      _shoutSelectionController.reconcile(_profileController.shouts);
+      _shoutsRevision.value++;
+      _updateProfileAvatarTransparency(result.parsed.profileImageUrl);
 
-      debugPrint("Block/Unblock Link: $blockLink / $unblockLink");
-      debugPrint("Watch/Unwatch Link: $watchLink / $unwatchLink");
-      debugPrint("isBlocked: $isBlocked");
+      debugPrint(
+          "Block/Unblock Link: ${_profileController.blockLink} / ${_profileController.unblockLink}");
+      debugPrint(
+          "Watch/Unwatch Link: ${_profileController.watchLink} / ${_profileController.unwatchLink}");
+      debugPrint("isBlocked: ${_profileController.isBlocked}");
     } on StateError catch (e) {
-      setState(() {
-        errorMessage = e.message;
-        isLoading = false;
-      });
+      if (mounted) setState(() {});
       debugPrint(e.toString());
     } catch (e) {
-      setState(() {
-        errorMessage = 'An error occurred: $e';
-        isLoading = false;
-      });
+      if (mounted) setState(() {});
       debugPrint("An error occurred while fetching profile: $e");
     }
   }
 
-  String _sanitizeUsername(String username) {
-    return sanitizeFAUsername(username);
+  Future<void> _evictProfileMedia(Iterable<String?> urls) async {
+    for (final url in urls) {
+      if (url == null || url.trim().isEmpty) continue;
+      try {
+        final provider = await faNetworkImageProvider(url);
+        await provider.evict();
+      } catch (_) {}
+    }
   }
 
   void switchToGalleryTab() {
-    _tabController.animateTo(ProfileSection.Gallery.index);
+    _tabController.animateTo(ProfileSection.gallery.index);
   }
 
   Future<void> _loadMoreShouts() async {
-    if (isLoadingMoreShouts || currentShoutPage >= totalShoutPages) {
+    if (_isLoadingMoreShouts.value ||
+        _profileController.currentShoutPage >=
+            _profileController.totalShoutPages) {
       debugPrint(
-          "Cannot load more shouts. Loading: $isLoadingMoreShouts, Current: $currentShoutPage, Total: $totalShoutPages");
+          "Cannot load more shouts. Loading: ${_isLoadingMoreShouts.value}, Current: ${_profileController.currentShoutPage}, Total: ${_profileController.totalShoutPages}");
       return;
     }
 
-    setState(() {
-      isLoadingMoreShouts = true;
-    });
+    _isLoadingMoreShouts.value = true;
 
     try {
-      final nextPage = currentShoutPage + 1;
-      final payload = await _api.fetchAdditionalShouts(
-        sanitizedUsername: sanitizedUsername,
-        shoutPaginationKey: shoutPaginationKey,
+      final nextPage = _profileController.currentShoutPage + 1;
+      final payload = await _profileRepository.loadAdditionalShouts(
+        sanitizedUsername: _profileController.sanitizedUsername,
+        shoutPaginationKey: _profileController.shoutPaginationKey,
         nextPage: nextPage,
-        sfwEnabled: _sfwEnabled,
-        existingShoutIds: shouts.map((s) => s.id).toSet(),
+        sfwEnabled: _profileController.sfwEnabled,
+        existingShoutIds:
+            _profileController.shouts.map((shout) => shout.id).toSet(),
       );
 
+      if (!mounted) return;
       if (payload == null) {
         debugPrint("Missing shout pagination key; cannot load more shouts.");
         return;
       }
 
-      setState(() {
-        _profileParsed?.shouts.addAll(payload.newShouts);
-        if (_profileParsed != null) {
-          _profileParsed!.currentShoutPage = payload.nextPage;
-        }
-      });
+      _profileController.addShouts(payload);
+      _shoutSelectionController.reconcile(_profileController.shouts);
+      _shoutsRevision.value++;
     } catch (e) {
       debugPrint('Error loading more shouts: $e');
+      if (!mounted) return;
       showAppSnackBar(context, 'Failed to load more shouts',
           backgroundColor: Colors.red);
     } finally {
-      setState(() {
-        isLoadingMoreShouts = false;
-      });
+      if (mounted) {
+        _isLoadingMoreShouts.value = false;
+      }
     }
   }
 
-  // Animated banner/avatar helpers
-  Widget buildAnimatedBanner(BoxConstraints constraints) {
-    double alignmentX = -1.0;
-    if (profileBannerUrl?.contains('fa-banner') ?? false) {
-      double shiftFraction = 30.0 / constraints.maxWidth * 2;
-      alignmentX += shiftFraction;
-    }
-
-    return RepaintBoundary(
-      child: FaNetworkImage(
-        profileBannerUrl ??
-            'https://d.furaffinity.net/media/banners/modern/fa-banner-summer.jpg',
-        fit: BoxFit.cover,
-        alignment: Alignment(alignmentX, 0),
-        gaplessPlayback: true,
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) {
-            return child;
-          }
-          return const Center(
-            child: CircularProgressIndicator(),
-          );
-        },
-        errorBuilder: (context, error, stackTrace) {
-          return Container(color: Colors.grey);
-        },
-      ),
-    );
-  }
-
-  Widget buildAnimatedAvatar(double offset, Widget avatarChild) {
+  Widget buildAnimatedAvatar(
+    double offset,
+    Widget avatarChild, {
+    required bool animationEnabled,
+  }) {
     final double scaleProgress =
         (offset / _profileAvatarScrollDownEnd).clamp(0.0, 1.0).toDouble();
     final double scale = 1.0 - ((1.0 - _profileAvatarMinScale) * scaleProgress);
@@ -1616,11 +1786,14 @@ class UserProfileScreenState extends State<UserProfileScreen>
       key: const ValueKey<String>('profileAvatar'),
       bottom: -_profileAvatarSize / 1.5 - _profileAvatarBorderWidth,
       left: _profileAvatarLeft - _profileAvatarBorderWidth,
-      child: Transform.translate(
-        offset: Offset(0.0, translateY),
-        child: Transform.scale(
-          scale: scale,
-          child: avatarChild,
+      child: TickerMode(
+        enabled: TickerMode.valuesOf(context).enabled && animationEnabled,
+        child: Transform.translate(
+          offset: Offset(0.0, translateY),
+          child: Transform.scale(
+            scale: scale,
+            child: avatarChild,
+          ),
         ),
       ),
     );
@@ -1631,10 +1804,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
     final int generation = ++_profileAvatarTransparencyCheckGeneration;
     if (trimmedUrl == null || trimmedUrl.isEmpty) {
       _profileAvatarTransparencyCheckedUrl = null;
-      if (!_shouldShowProfileAvatarBorder && mounted) {
-        setState(() {
-          _shouldShowProfileAvatarBorder = true;
-        });
+      if (!_profileAvatarBorderVisible.value && mounted) {
+        _profileAvatarBorderVisible.value = true;
       }
       return;
     }
@@ -1642,10 +1813,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
       return;
     }
     _profileAvatarTransparencyCheckedUrl = trimmedUrl;
-    if (_shouldShowProfileAvatarBorder && mounted) {
-      setState(() {
-        _shouldShowProfileAvatarBorder = false;
-      });
+    if (_profileAvatarBorderVisible.value && mounted) {
+      _profileAvatarBorderVisible.value = false;
     }
 
     faNetworkImageProvider(trimmedUrl).then((provider) {
@@ -1660,17 +1829,16 @@ class UserProfileScreenState extends State<UserProfileScreen>
         (ImageInfo imageInfo, bool synchronousCall) async {
           stream.removeListener(listener);
           final bool hasTransparentEdge =
-              await _imageHasTransparentEdge(imageInfo.image);
+              await _avatarTransparencyDetector
+                  .hasTransparentEdge(imageInfo.image);
           if (!mounted ||
               generation != _profileAvatarTransparencyCheckGeneration ||
               _profileAvatarTransparencyCheckedUrl != trimmedUrl) {
             return;
           }
           final bool shouldShowBorder = !hasTransparentEdge;
-          if (_shouldShowProfileAvatarBorder != shouldShowBorder) {
-            setState(() {
-              _shouldShowProfileAvatarBorder = shouldShowBorder;
-            });
+          if (_profileAvatarBorderVisible.value != shouldShowBorder) {
+            _profileAvatarBorderVisible.value = shouldShowBorder;
           }
         },
         onError: (Object error, StackTrace? stackTrace) {
@@ -1680,10 +1848,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
               _profileAvatarTransparencyCheckedUrl != trimmedUrl) {
             return;
           }
-          if (!_shouldShowProfileAvatarBorder) {
-            setState(() {
-              _shouldShowProfileAvatarBorder = true;
-            });
+          if (!_profileAvatarBorderVisible.value) {
+            _profileAvatarBorderVisible.value = true;
           }
         },
       );
@@ -1691,36 +1857,11 @@ class UserProfileScreenState extends State<UserProfileScreen>
     });
   }
 
-  Future<bool> _imageHasTransparentEdge(ui.Image image) async {
-    final ByteData? bytes =
-        await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (bytes == null || image.width <= 0 || image.height <= 0) {
-      return false;
-    }
-
-    bool isTransparentAt(int x, int y) {
-      final int alphaIndex = ((y * image.width + x) * 4) + 3;
-      return bytes.getUint8(alphaIndex) < 255;
-    }
-
-    for (int x = 0; x < image.width; x++) {
-      if (isTransparentAt(x, 0) || isTransparentAt(x, image.height - 1)) {
-        return true;
-      }
-    }
-    for (int y = 0; y < image.height; y++) {
-      if (isTransparentAt(0, y) || isTransparentAt(image.width - 1, y)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   Widget buildAvatarImage() {
     final double outerAvatarSize =
         _profileAvatarSize + (_profileAvatarBorderWidth * 2.0);
-    final Widget avatarImage =
-        profileImageUrl == null || profileImageUrl!.isEmpty
+    final profileImageUrl = _profileController.profileImageUrl;
+    final Widget avatarImage = profileImageUrl == null || profileImageUrl.isEmpty
             ? Image.asset(
                 'assets/images/defaultpic.gif',
                 width: _profileAvatarSize,
@@ -1729,7 +1870,10 @@ class UserProfileScreenState extends State<UserProfileScreen>
                 gaplessPlayback: true,
               )
             : FaNetworkImage(
-                profileImageUrl!,
+                profileImageUrl,
+                key: ValueKey(
+                  'profile-avatar-$profileImageUrl-$_profileMediaRevision',
+                ),
                 width: _profileAvatarSize,
                 height: _profileAvatarSize,
                 fit: BoxFit.cover,
@@ -1755,65 +1899,77 @@ class UserProfileScreenState extends State<UserProfileScreen>
                 },
               );
 
-    return RepaintBoundary(
-      child: GestureDetector(
-        onTap: () {},
-        child: SizedBox(
-          width: outerAvatarSize,
-          height: outerAvatarSize,
-          child: Stack(
-            children: [
-              Positioned(
+    return ProfileAnimatedMediaVisibility(
+      key: _avatarMediaVisibilityKey,
+      lookAhead: 90.0,
+      child: RepaintBoundary(
+        child: GestureDetector(
+          onTap: () {},
+          child: SizedBox(
+            width: outerAvatarSize,
+            height: outerAvatarSize,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _profileAvatarBorderVisible,
+              child: Positioned(
                 left: _profileAvatarBorderWidth,
                 top: _profileAvatarBorderWidth,
                 child: avatarImage,
               ),
-              if (_shouldShowProfileAvatarBorder)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: const Color(0xFF111111),
-                          width: _profileAvatarBorderWidth,
+              builder: (context, showBorder, child) {
+                return Stack(
+                  children: [
+                    child!,
+                    if (showBorder)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: const Color(0xFF111111),
+                                width: _profileAvatarBorderWidth,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-            ],
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
 
-  GlobalKey _profileNameRowKey = GlobalKey();
+  final ValueNotifier<GlobalKey> _profileNameRowKey =
+      ValueNotifier<GlobalKey>(GlobalKey());
 
   void _clearProfileNameSelection() {
-    setState(() {
-      _profileNameRowKey = GlobalKey();
-    });
+    _profileNameRowKey.value = GlobalKey();
   }
 
   void _copyProfileLinkToClipboard() {
-    final profileLink = 'https://www.furaffinity.net/user/$sanitizedUsername/';
+    final profileLink =
+        'https://www.furaffinity.net/user/${_profileController.sanitizedUsername}/';
     Clipboard.setData(ClipboardData(text: profileLink)).then((_) {
+      if (!mounted) return;
       showAppSnackBar(context, 'Copied profile link!',
           backgroundColor: Colors.green);
     }).catchError((error) {
       debugPrint('Failed to copy profile link: $error');
+      if (!mounted) return;
       showAppSnackBar(context, 'Failed to copy profile link.',
           backgroundColor: Colors.red);
     });
   }
 
-  Widget _buildProfileHeaderNameRow() {
+  Widget _buildProfileHeaderNameRow(GlobalKey profileNameRowKey) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTapDown: (TapDownDetails details) {
         final RenderBox? renderBox =
-            _profileNameRowKey.currentContext?.findRenderObject() as RenderBox?;
+            profileNameRowKey.currentContext?.findRenderObject() as RenderBox?;
         if (renderBox != null) {
           final Offset localPosition =
               renderBox.globalToLocal(details.globalPosition);
@@ -1825,19 +1981,19 @@ class UserProfileScreenState extends State<UserProfileScreen>
         }
       },
       child: Container(
-        key: _profileNameRowKey,
+        key: profileNameRowKey,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.start,
           children: [
-            if (userIconBeforeUrls.isNotEmpty)
-              ...userIconBeforeUrls.map(
+            if (_profileController.userIconBeforeUrls.isNotEmpty)
+              ..._profileController.userIconBeforeUrls.map(
                 (url) => Padding(
                   padding: const EdgeInsets.only(right: 4),
                   child: FaNetworkImage(url, width: 20, height: 20),
                 ),
               ),
             SelectableLinkify(
-              text: profileDisplayName ?? '',
+              text: _profileController.profileDisplayName ?? '',
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 20.0,
@@ -1847,15 +2003,15 @@ class UserProfileScreenState extends State<UserProfileScreen>
               selectionControls: MaterialTextSelectionControls(),
             ),
             const SizedBox(width: 4),
-            if (userIconAfterUrls.isNotEmpty)
-              ...userIconAfterUrls.map(
+            if (_profileController.userIconAfterUrls.isNotEmpty)
+              ..._profileController.userIconAfterUrls.map(
                 (url) => Padding(
                   padding: const EdgeInsets.only(right: 4),
                   child: FaNetworkImage(url, width: 20, height: 20),
                 ),
               ),
             SelectableLinkify(
-              text: profileUserNamePart ?? '',
+              text: _profileController.profileUserNamePart ?? '',
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 20.0,
@@ -1875,15 +2031,16 @@ class UserProfileScreenState extends State<UserProfileScreen>
     required bool shouldBlock,
     required bool usePost,
   }) async {
-    final result = await _api.sendBlockUnblockRequest(
-      urlOrPath,
-      keyValue,
+    final result = await _profileRepository.updateBlockState(
+      urlOrPath: urlOrPath,
+      keyValue: keyValue,
       shouldBlock: shouldBlock,
       usePost: usePost,
-      sfwEnabled: _sfwEnabled,
-      sanitizedUsername: sanitizedUsername,
+      sfwEnabled: _profileController.sfwEnabled,
+      sanitizedUsername: _profileController.sanitizedUsername,
     );
 
+    if (!mounted) return;
     if (result.missingCookies) {
       showAppSnackBar(
         context,
@@ -1895,6 +2052,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
 
     if (result.success) {
       await _fetchUserProfile();
+      if (!mounted) return;
       showAppSnackBar(
         context,
         shouldBlock ? 'Author blocked' : 'Author unblocked',
@@ -1916,8 +2074,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
   }
 
   Future<void> _handleBlockUnblock() async {
-    if (isBlocked) {
-      if (unblockLink == null) {
+    if (_profileController.isBlocked) {
+      if (_profileController.unblockLink == null) {
         showAppSnackBar(
           context,
           'Cannot unblock author at this time.',
@@ -1925,7 +2083,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
         );
         return;
       }
-      final key = extractBlockUnblockKey(unblockLink!);
+      final key = extractBlockUnblockKey(_profileController.unblockLink!);
 
       if (key == null || key.isEmpty) {
         showAppSnackBar(
@@ -1937,13 +2095,13 @@ class UserProfileScreenState extends State<UserProfileScreen>
       }
 
       await _sendBlockUnblockRequest(
-        unblockLink!,
+        _profileController.unblockLink!,
         key,
         shouldBlock: false,
-        usePost: unblockUsesPost,
+        usePost: _profileController.unblockUsesPost,
       );
     } else {
-      if (blockLink == null) {
+      if (_profileController.blockLink == null) {
         showAppSnackBar(
           context,
           'Cannot block author at this time.',
@@ -1952,7 +2110,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
         return;
       }
 
-      final key = extractBlockUnblockKey(blockLink!);
+      final key = extractBlockUnblockKey(_profileController.blockLink!);
 
       if (key == null || key.isEmpty) {
         showAppSnackBar(
@@ -1964,12 +2122,68 @@ class UserProfileScreenState extends State<UserProfileScreen>
       }
 
       await _sendBlockUnblockRequest(
-        blockLink!,
+        _profileController.blockLink!,
         key,
         shouldBlock: true,
-        usePost: blockUsesPost,
+        usePost: _profileController.blockUsesPost,
       );
     }
+  }
+
+  Widget _buildDeleteSelectedShoutsFab() {
+    return Positioned(
+      left: 16.0,
+      bottom: 16.0,
+      child: ValueListenableBuilder<int>(
+        valueListenable: _shoutSelectionController.selectedCount,
+        builder: (context, selectedCount, child) {
+          final showDeleteSelectedFab = !_profileController.isLoading &&
+              _profileController.isOwnProfile &&
+              _isShoutSelectionMode &&
+              selectedCount > 0;
+          return IgnorePointer(
+            ignoring: !showDeleteSelectedFab,
+            child: ExcludeSemantics(
+              excluding: !showDeleteSelectedFab,
+              child: AnimatedOpacity(
+                opacity: showDeleteSelectedFab ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 210),
+                curve: Curves.easeInOut,
+                child: AnimatedScale(
+                  scale: showDeleteSelectedFab ? 1.0 : 0.92,
+                  duration: const Duration(milliseconds: 210),
+                  curve: Curves.easeInOut,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _isDeletingSelectedShouts,
+                    builder: (context, isDeleting, child) {
+                      return FloatingActionButton(
+                        heroTag: null,
+                        onPressed:
+                            isDeleting ? null : _confirmDeleteSelectedShouts,
+                        backgroundColor: Colors.red,
+                        tooltip: 'Delete Selected Shouts',
+                        child: isDeleting
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    Colors.white,
+                                  ),
+                                ),
+                              )
+                            : const Icon(Icons.delete, color: Colors.white),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   /// Builds the main UI of the screen with unified scrolling.
@@ -1981,23 +2195,11 @@ class UserProfileScreenState extends State<UserProfileScreen>
     const double marginBetweenAvatarAndText = 0.0;
     final double textLeftPadding =
         avatarLeft + avatarWidth + marginBetweenAvatarAndText;
-    final bool needsDescriptionLoad =
-        hasRealUserProfile && userDescription != null;
-    bool showLoadingIndicator = isLoading ||
-        (needsDescriptionLoad &&
-            !_webViewLoaded &&
-            _tabController.index == ProfileSection.Home.index);
     final platformViews = WidgetsBinding.instance.platformDispatcher.views;
     final baseView =
         platformViews.isNotEmpty ? platformViews.first : View.of(context);
     final fixedTextScaleMediaQuery = MediaQueryData.fromView(baseView)
         .copyWith(textScaler: TextScaler.linear(1.0));
-    final bool showDeleteSelectedFab = !isLoading &&
-        isOwnProfile &&
-        _isShoutSelectionMode &&
-        _selectedShoutCount > 0;
-    final translatorSettings = context.watch<TranslatorSettingsProvider>();
-
     return ExcludeSemantics(
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: const SystemUiOverlayStyle(
@@ -2013,9 +2215,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
               _toggleShoutSelectionMode();
             }
           },
-          child: DefaultTabController(
-            length: ProfileSection.values.length,
-            child: TickerMode(
+          child: TickerMode(
               enabled: !_isProfileWebViewDetached,
               child: _buildEdgeBackSwipeTransition(
                 child: Scaffold(
@@ -2076,7 +2276,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                         children: [
                                           // Stroked text as outline
                                           Text(
-                                            symbolUsername ?? 'Profile',
+                                            _profileController.symbolUsername ??
+                                                'Profile',
                                             style: TextStyle(
                                               fontSize: 18.0,
                                               fontWeight: FontWeight.bold,
@@ -2088,7 +2289,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                           ),
                                           // Filled text on top
                                           Text(
-                                            symbolUsername ?? 'Profile',
+                                            _profileController.symbolUsername ??
+                                                'Profile',
                                             style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 18.0,
@@ -2097,8 +2299,10 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                           ),
                                         ],
                                       ),
-                                      if (symbolUsername != null &&
-                                          symbolUsername!.startsWith('!'))
+                                      if (_profileController.symbolUsername !=
+                                              null &&
+                                          _profileController.symbolUsername!
+                                              .startsWith('!'))
                                         const Padding(
                                           padding: EdgeInsets.only(left: 8.0),
                                           child: Text(
@@ -2168,7 +2372,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                 'https://www.furaffinity.net/controls/troubletickets/');
                                             break;
                                           case 'block_unblock':
-                                            if (!isOwnProfile) {
+                                            if (!_profileController
+                                                .isOwnProfile) {
                                               await _handleBlockUnblock();
                                             }
                                             break;
@@ -2176,9 +2381,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                             _copyProfileLinkToClipboard();
                                             break;
                                           case 'translate':
-                                            await _openProfileTranslation(
-                                              translatorSettings,
-                                            );
+                                            await _openProfileTranslation();
                                             break;
                                         }
                                       },
@@ -2187,10 +2390,11 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                           value: 'report',
                                           child: Text('Report'),
                                         ),
-                                        if (!isOwnProfile)
+                                        if (!_profileController.isOwnProfile)
                                           PopupMenuItem<String>(
                                             value: 'block_unblock',
-                                            child: Text(isBlocked
+                                            child: Text(_profileController
+                                                    .isBlocked
                                                 ? 'Unblock author'
                                                 : 'Block author'),
                                           ),
@@ -2206,7 +2410,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                     ),
                                   ],
                                   flexibleSpace: LayoutBuilder(
-                                    builder: (context, constraints) {
+                                    builder: (context, _) {
                                       final Widget staticBannerLayers =
                                           Positioned.fill(
                                         key: const ValueKey<String>(
@@ -2214,7 +2418,15 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                         child: Stack(
                                           fit: StackFit.expand,
                                           children: [
-                                            buildAnimatedBanner(constraints),
+                                            ProfileBannerHeader(
+                                              imageUrl: _profileController
+                                                      .profileBannerUrl ??
+                                                  'https://d.furaffinity.net/media/banners/modern/fa-banner-summer.jpg',
+                                              mediaRevision:
+                                                  _profileMediaRevision,
+                                              expandedHeight:
+                                                  sliverAppBarExpandedHeight,
+                                            ),
                                             ColoredBox(
                                               color: Colors.black
                                                   .withValues(alpha: 0.15),
@@ -2224,7 +2436,10 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                       );
 
                                       return AnimatedBuilder(
-                                        animation: _scrollController,
+                                        animation: Listenable.merge([
+                                          _scrollController,
+                                          _moveUpMediaProactive,
+                                        ]),
                                         child: buildAvatarImage(),
                                         builder: (context, child) {
                                           final double offset =
@@ -2235,6 +2450,9 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                               buildAnimatedAvatar(
                                             offset,
                                             child ?? const SizedBox.shrink(),
+                                            animationEnabled: offset <
+                                                    _profileAvatarBehindBannerStart ||
+                                                _moveUpMediaProactive.value,
                                           );
                                           final bool avatarBehindBanner =
                                               offset >=
@@ -2308,8 +2526,18 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                                   alignment:
                                                                       Alignment
                                                                           .centerLeft,
-                                                                  child:
-                                                                      _buildProfileHeaderNameRow(),
+                                                                  child: ValueListenableBuilder<
+                                                                      GlobalKey>(
+                                                                    valueListenable:
+                                                                        _profileNameRowKey,
+                                                                    builder: (context,
+                                                                        profileNameRowKey,
+                                                                        child) {
+                                                                      return _buildProfileHeaderNameRow(
+                                                                        profileNameRowKey,
+                                                                      );
+                                                                    },
+                                                                  ),
                                                                 ),
                                                               ),
                                                             ),
@@ -2339,9 +2567,12 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                                         Alignment
                                                                             .center,
                                                                     child: Text(
-                                                                      (userTitle?.isNotEmpty ??
+                                                                      (_profileController
+                                                                                  .userTitle
+                                                                                  ?.isNotEmpty ??
                                                                               false)
-                                                                          ? userTitle!
+                                                                          ? _profileController
+                                                                              .userTitle!
                                                                           : " ",
                                                                       style:
                                                                           const TextStyle(
@@ -2370,11 +2601,13 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                                 alignment: Alignment
                                                                     .centerLeft,
                                                                 child: Text(
-                                                                  registrationDate !=
-                                                                              null &&
-                                                                          registrationDate!
+                                                                  _profileController
+                                                                              .registrationDate !=
+                                                                          null &&
+                                                                          _profileController
+                                                                              .registrationDate!
                                                                               .isNotEmpty
-                                                                      ? 'Joined $registrationDate'
+                                                                      ? 'Joined ${_profileController.registrationDate}'
                                                                       : '',
                                                                   style:
                                                                       const TextStyle(
@@ -2392,7 +2625,8 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                       ),
                                                     ),
                                                     const SizedBox(width: 4),
-                                                    if (isOwnProfile)
+                                                    if (_profileController
+                                                        .isOwnProfile)
                                                       SizedBox(
                                                         width: 100,
                                                         height: 38,
@@ -2430,51 +2664,83 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                           ),
                                                         ),
                                                       )
-                                                    else
-                                                      Column(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
+                                                      else
+                                                      Transform.translate(
+                                                      offset: const Offset(0, 4),
+                                                  child: Column(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
                                                           SizedBox(
                                                             width: 100,
                                                             height: 38,
-                                                            child:
-                                                                ElevatedButton(
-                                                              onPressed:
-                                                                  _handleWatchButtonPressed,
-                                                              style:
-                                                                  ElevatedButton
-                                                                      .styleFrom(
-                                                                backgroundColor:
-                                                                    Colors
-                                                                        .black,
-                                                                shape:
-                                                                    RoundedRectangleBorder(
-                                                                  borderRadius:
-                                                                      BorderRadius
-                                                                          .circular(
-                                                                              2),
-                                                                ),
-                                                                side:
-                                                                    const BorderSide(
-                                                                  color: Color(
-                                                                      0xFFE09321),
-                                                                ),
-                                                              ),
-                                                              child: FittedBox(
-                                                                fit: BoxFit
-                                                                    .scaleDown,
-                                                                child: Text(
-                                                                  isWatching
-                                                                      ? "-Watch"
-                                                                      : "+Watch",
-                                                                  style:
-                                                                      const TextStyle(
-                                                                    color: Colors
-                                                                        .white,
-                                                                  ),
-                                                                ),
-                                                              ),
+                                                            child: ValueListenableBuilder<
+                                                                bool>(
+                                                              valueListenable:
+                                                                  _watchRequestInFlight,
+                                                              builder: (context,
+                                                                  isWatchRequestInFlight,
+                                                                  child) {
+                                                                return isWatchRequestInFlight
+                                                                    ? const Center(
+                                                                        child:
+                                                                            SizedBox(
+                                                                          width:
+                                                                              18,
+                                                                          height:
+                                                                              18,
+                                                                          child:
+                                                                              CircularProgressIndicator(
+                                                                            strokeWidth:
+                                                                                2,
+                                                                            color:
+                                                                                Color(
+                                                                                    0xFFE09321),
+                                                                          ),
+                                                                        ),
+                                                                      )
+                                                                    : ElevatedButton(
+                                                                        onPressed:
+                                                                            _handleWatchButtonPressed,
+                                                                        style:
+                                                                            ElevatedButton
+                                                                                .styleFrom(
+                                                                          backgroundColor:
+                                                                              Colors
+                                                                                  .black,
+                                                                          shape:
+                                                                              RoundedRectangleBorder(
+                                                                            borderRadius:
+                                                                                BorderRadius
+                                                                                    .circular(
+                                                                                        2),
+                                                                          ),
+                                                                          side:
+                                                                              const BorderSide(
+                                                                            color:
+                                                                                Color(
+                                                                                    0xFFE09321),
+                                                                          ),
+                                                                        ),
+                                                                        child:
+                                                                            FittedBox(
+                                                                          fit: BoxFit
+                                                                              .scaleDown,
+                                                                          child:
+                                                                              Text(
+                                                                            _profileController
+                                                                                    .isWatching
+                                                                                ? "-Watch"
+                                                                                : "+Watch",
+                                                                            style:
+                                                                                const TextStyle(
+                                                                              color:
+                                                                                  Colors
+                                                                                      .white,
+                                                                            ),
+                                                                          ),
+                                                                        ),
+                                                                      );
+                                                              },
                                                             ),
                                                           ),
                                                           const SizedBox(
@@ -2488,11 +2754,17 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                                 Navigator.push(
                                                                   context,
                                                                   MaterialPageRoute(
+                                                                    settings:
+                                                                        const AnalyticsRouteSettings(
+                                                                      AppScreens
+                                                                          .newNote,
+                                                                    ),
                                                                     builder:
                                                                         (context) =>
                                                                             NewMessageScreen(
                                                                       recipient:
-                                                                          sanitizedUsername,
+                                                                          _profileController
+                                                                              .sanitizedUsername,
                                                                     ),
                                                                   ),
                                                                 );
@@ -2527,7 +2799,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                             ),
                                                           ),
                                                         ],
-                                                      ),
+                                                      ),),
                                                   ],
                                                 ),
                                               ),
@@ -2564,22 +2836,28 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                                   children: [
                                                     ProfileStatItem(
                                                         count:
-                                                            views?.toString() ??
+                                                            _profileController
+                                                                    .views
+                                                                    ?.toString() ??
                                                                 '0',
                                                         label: 'Views'),
                                                     ProfileStatItem(
-                                                        count: submissions
+                                                        count: _profileController
+                                                                .submissions
                                                                 ?.toString() ??
                                                             '0',
                                                         label: 'Submissions'),
                                                     ProfileStatItem(
                                                         count:
-                                                            favs?.toString() ??
+                                                            _profileController
+                                                                    .favs
+                                                                    ?.toString() ??
                                                                 '0',
                                                         label: 'Favs'),
                                                     ProfileStatItem(
                                                         count:
-                                                            recentWatchersCount
+                                                            _profileController
+                                                                .recentWatchersCount
                                                                 .toString(),
                                                         label: 'Watched'),
                                                   ],
@@ -2609,6 +2887,7 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                         onTabTapped:
                                             (index, isAlreadySelected) {
                                           if (isAlreadySelected) {
+                                            _resumeTopMediaForMoveUp();
                                             _scrollController.animateTo(
                                               0.0,
                                               duration: const Duration(
@@ -2630,6 +2909,14 @@ class UserProfileScreenState extends State<UserProfileScreen>
                                     tabController: _tabController,
                                     tabIndex: section.index,
                                     recoveryKey: _iosScrollRecoveryKey,
+                                    onActiveChanged:
+                                        section == ProfileSection.gallery
+                                            ? _handleGalleryTabActivity
+                                            : null,
+                                    onMediaVisibilityChanged:
+                                        section == ProfileSection.home
+                                            ? _handleHomeTabMediaVisibility
+                                            : null,
                                     child: _buildLazySection(section),
                                   );
                                 }).toList(),
@@ -2637,95 +2924,92 @@ class UserProfileScreenState extends State<UserProfileScreen>
                             ),
                           ),
                         ),
-                        if (showLoadingIndicator)
-                          Container(
-                            color: Colors.black.withValues(alpha: 1.0),
-                            child: const Center(
-                              child: PulsatingLoadingIndicator(
-                                size: 88.0,
-                                assetPath: 'assets/icons/fathemed.png',
-                              ),
-                            ),
-                          ),
-                        _buildEdgeBackSwipeOverlay(),
-                        Positioned(
-                          left: 16.0,
-                          bottom: 16.0,
-                          child: IgnorePointer(
-                            ignoring: !showDeleteSelectedFab,
-                            child: ExcludeSemantics(
-                              excluding: !showDeleteSelectedFab,
-                              child: AnimatedOpacity(
-                                opacity: showDeleteSelectedFab ? 1.0 : 0.0,
-                                duration: const Duration(milliseconds: 210),
-                                curve: Curves.easeInOut,
-                                child: AnimatedScale(
-                                  scale: showDeleteSelectedFab ? 1.0 : 0.92,
-                                  duration: const Duration(milliseconds: 210),
-                                  curve: Curves.easeInOut,
-                                  child: FloatingActionButton(
-                                    heroTag: null,
-                                    onPressed: _isDeletingSelectedShouts
-                                        ? null
-                                        : _confirmDeleteSelectedShouts,
-                                    backgroundColor: Colors.red,
-                                    tooltip: 'Delete Selected Shouts',
-                                    child: _isDeletingSelectedShouts
-                                        ? const SizedBox(
-                                            width: 22,
-                                            height: 22,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2.2,
-                                              valueColor:
-                                                  AlwaysStoppedAnimation<Color>(
-                                                      Colors.white),
-                                            ),
-                                          )
-                                        : const Icon(Icons.delete,
-                                            color: Colors.white),
+                        AnimatedBuilder(
+                          animation: _tabController,
+                          builder: (context, child) {
+                            return ValueListenableBuilder<bool>(
+                              valueListenable: _webViewLoaded,
+                              builder: (context, webViewLoaded, child) {
+                                final needsDescriptionLoad =
+                                    _profileController.hasRealUserProfile &&
+                                        _profileController.userDescription !=
+                                            null;
+                                final showLoadingIndicator =
+                                    _profileController.isLoading ||
+                                        (needsDescriptionLoad &&
+                                            !webViewLoaded &&
+                                            _tabController.index ==
+                                                ProfileSection.home.index);
+                                if (!showLoadingIndicator) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Container(
+                                  color: Colors.black.withValues(alpha: 1.0),
+                                  child: const Center(
+                                    child: PulsatingLoadingIndicator(
+                                      size: 88.0,
+                                      assetPath: 'assets/icons/fathemed.png',
+                                    ),
                                   ),
-                                ),
-                              ),
-                            ),
-                          ),
+                                );
+                              },
+                            );
+                          },
                         ),
+                        _buildEdgeBackSwipeOverlay(),
+                        _buildDeleteSelectedShoutsFab(),
                       ],
                     ),
                   ),
-                  floatingActionButton: !isLoading
-                      ? ValueListenableBuilder<bool>(
-                          valueListenable: _showMoveUpFab,
-                          builder: (context, showFab, child) {
-                            return IgnorePointer(
-                              ignoring: !showFab,
-                              child: ExcludeSemantics(
-                                excluding: !showFab,
-                                child: AnimatedOpacity(
-                                  opacity: showFab ? 1.0 : 0.0,
-                                  duration: const Duration(milliseconds: 210),
-                                  curve: Curves.easeInOut,
-                                  child: AnimatedScale(
-                                    scale: showFab ? 1.0 : 0.92,
-                                    duration: const Duration(milliseconds: 210),
-                                    curve: Curves.easeInOut,
-                                    child: child,
-                                  ),
-                                ),
-                              ),
+                  floatingActionButton: !_profileController.isLoading
+                      ? ValueListenableBuilder<double>(
+                          valueListenable: _moveUpFabLift,
+                          builder: (context, lift, child) {
+                            return AnimatedPadding(
+                              padding: EdgeInsets.only(bottom: lift),
+                              duration: const Duration(milliseconds: 210),
+                              curve: Curves.easeInOut,
+                              child: child,
                             );
                           },
-                          child: FloatingActionButton(
-                            onPressed: () {
-                              _scrollController.animateTo(
-                                0.0,
-                                duration: const Duration(milliseconds: 300),
-                                curve: Curves.easeOut,
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: _showMoveUpFab,
+                            builder: (context, showFab, child) {
+                              return IgnorePointer(
+                                ignoring: !showFab,
+                                child: ExcludeSemantics(
+                                  excluding: !showFab,
+                                  child: AnimatedOpacity(
+                                    opacity: showFab ? 1.0 : 0.0,
+                                    duration: const Duration(milliseconds: 210),
+                                    curve: Curves.easeInOut,
+                                    child: AnimatedScale(
+                                      scale: showFab ? 1.0 : 0.92,
+                                      duration:
+                                          const Duration(milliseconds: 210),
+                                      curve: Curves.easeInOut,
+                                      child: child,
+                                    ),
+                                  ),
+                                ),
                               );
                             },
-                            backgroundColor: const Color(0xFFE09321),
-                            child: const Icon(Icons.arrow_upward,
-                                color: Colors.white),
-                            tooltip: 'Scroll to Top',
+                            child: FloatingActionButton(
+                              onPressed: () {
+                                _resumeTopMediaForMoveUp();
+                                _scrollController.animateTo(
+                                  0.0,
+                                  duration: const Duration(milliseconds: 300),
+                                  curve: Curves.easeOut,
+                                );
+                              },
+                              backgroundColor: const Color(0xFFE09321),
+                              tooltip: 'Scroll to Top',
+                              child: const Icon(
+                                Icons.arrow_upward,
+                                color: Colors.white,
+                              ),
+                            ),
                           ),
                         )
                       : null,
@@ -2734,7 +3018,6 @@ class UserProfileScreenState extends State<UserProfileScreen>
                 ),
               ),
             ),
-          ),
         ),
       ),
     );
@@ -2766,128 +3049,81 @@ class UserProfileScreenState extends State<UserProfileScreen>
     }
 
     switch (section) {
-      case ProfileSection.Home:
+      case ProfileSection.home:
         return _buildHomeSection();
-      case ProfileSection.Gallery:
+      case ProfileSection.gallery:
         return _buildGallerySection();
-      case ProfileSection.Scraps:
+      case ProfileSection.scraps:
         return _buildScrapsSection();
-      case ProfileSection.Favs:
+      case ProfileSection.favs:
         return _buildFavoritesSection();
-      case ProfileSection.Journals:
+      case ProfileSection.journals:
         return _buildJournalsSection();
     }
   }
 
-  void _showEditProfileDialog() {
+  Future<void> _showEditProfileDialog() async {
     _suppressNextRouteDetach = true;
-    showDialog(
+    final selected = await showDialog<String>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.74),
       builder: (BuildContext context) {
         return AlertDialog(
-          backgroundColor: Colors.grey[850],
+          backgroundColor: const Color(0xFF191919),
+          surfaceTintColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 14),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+          actionsPadding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: Color(0xFF3D3D3D)),
+          ),
           title: const Text(
             'Edit Profile',
-            style: TextStyle(color: Colors.white),
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _launchURL('https://www.furaffinity.net/controls/profile/');
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    side: const BorderSide(color: Color(0xFFE09321)),
-                  ),
-                  child: const Text(
-                    "Profile Info",
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
+              _EditProfileOption(
+                icon: Icons.person_outline_rounded,
+                title: 'Profile Info',
+                onTap: () => Navigator.pop(context, 'profile_info'),
               ),
               const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _launchURL(
-                        'https://www.furaffinity.net/controls/profilebanner/');
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    side: const BorderSide(color: Color(0xFFE09321)),
-                  ),
-                  child: const Text(
-                    "Profile Banner",
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
+              _EditProfileOption(
+                icon: Icons.panorama_outlined,
+                title: 'Profile Banner',
+                onTap: () => Navigator.pop(context, 'profile_banner'),
               ),
               const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _launchURL(
-                        'https://www.furaffinity.net/controls/contacts/');
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    side: const BorderSide(color: Color(0xFFE09321)),
-                  ),
-                  child: const Text(
-                    "Contacts & Social Media",
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
+              _EditProfileOption(
+                icon: Icons.alternate_email_rounded,
+                title: 'Contacts & Social Media',
+                onTap: () => Navigator.pop(context, 'contacts'),
               ),
               const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _launchURL('https://www.furaffinity.net/controls/avatar/');
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    side: const BorderSide(color: Color(0xFFE09321)),
-                  ),
-                  child: const Text(
-                    "Avatar Management",
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
+              _EditProfileOption(
+                icon: Icons.account_circle_outlined,
+                title: 'Avatar Management',
+                onTap: () => Navigator.pop(context, 'avatar'),
               ),
             ],
           ),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-              },
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(context),
               child: const Text(
                 'Close',
-                style: TextStyle(color: Colors.white),
+                style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
           ],
@@ -2896,27 +3132,97 @@ class UserProfileScreenState extends State<UserProfileScreen>
     ).whenComplete(() {
       _suppressNextRouteDetach = false;
     });
+    if (!mounted || selected == null) return;
+    var changedByScreen = false;
+    void markChanged() {
+      changedByScreen = true;
+    }
+    final (screen, analyticsScreen) = switch (selected) {
+      'profile_info' => (
+          ProfileInfoScreen(onChanged: markChanged),
+          AppScreens.furAffinityProfileInfo,
+        ),
+      'profile_banner' => (
+          ProfileBannerScreen(onChanged: markChanged),
+          AppScreens.furAffinityProfileBanner,
+        ),
+      'avatar' => (
+          AvatarManagementScreen(onChanged: markChanged),
+          AppScreens.furAffinityAvatarManagement,
+        ),
+      _ => (
+          ContactsAndMediaScreen(onChanged: markChanged),
+          AppScreens.furAffinityContactsAndMedia,
+        ),
+    };
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        settings: AnalyticsRouteSettings(analyticsScreen),
+        builder: (_) => screen,
+      ),
+    );
+    if (!mounted || (changed != true && !changedByScreen)) return;
+    await _fetchUserProfile(afterEdit: true);
+    widget.onProfileChanged?.call();
   }
 
   Widget _buildHomeSection() {
+    final webViewKey = _webViewKey;
     return UserProfileHomeSection(
-      hasRealUserProfile: hasRealUserProfile,
-      userDescription: userDescription,
-      webViewKey: _webViewKey,
-      sanitizedUsername: sanitizedUsername,
+      hasRealUserProfile: _profileController.hasRealUserProfile,
+      userDescription: _profileController.userDescription,
+      webViewKey: webViewKey,
+      descriptionMediaVisibilityKey: _descriptionMediaVisibilityKey,
+      sanitizedUsername: _profileController.sanitizedUsername,
       onDescriptionLongPressStart: _handleDescriptionLongPress,
       enableScrollPerformancePause:
           _webViewScrollOptimizationEnabled && _enableScrollWebViewPause,
+      gifPlaybackEnabled: _isHomeTabMediaVisible,
       onWebViewLoaded: (loaded) {
-        Future.delayed(Duration(milliseconds: 25), () {
-          setState(() {
-            _webViewLoaded = loaded;
-          });
+        Future<void>.delayed(const Duration(milliseconds: 25), () {
+          if (!mounted ||
+              !identical(_webViewKey, webViewKey) ||
+              _webViewLoaded.value == loaded) {
+            return;
+          }
+          _webViewLoaded.value = loaded;
+          final state = webViewKey.currentState;
+          if (state == null) {
+            return;
+          }
+          if (_isHomeTabMediaVisible) {
+            unawaited(
+              state.resumeGifPlayback(
+                reason: UserDescriptionWebViewPauseReason.tab,
+              ),
+            );
+          } else {
+            unawaited(
+              state.pauseGifPlayback(
+                reason: UserDescriptionWebViewPauseReason.tab,
+              ),
+            );
+          }
+          final descriptionIsActive =
+              _descriptionMediaVisibilityKey.currentState?.isActive ?? true;
+          if (descriptionIsActive) {
+            unawaited(
+              state.resumeGifPlayback(
+                reason: UserDescriptionWebViewPauseReason.visibility,
+              ),
+            );
+          } else {
+            unawaited(
+              state.pauseGifPlayback(
+                reason: UserDescriptionWebViewPauseReason.visibility,
+              ),
+            );
+          }
         });
       },
-      featuredImageUrl: featuredImageUrl,
-      featuredImageTitle: featuredImageTitle,
-      featuredPostNumber: featuredPostNumber,
+      featuredImageUrl: _profileController.featuredImageUrl,
+      featuredImageTitle: _profileController.featuredImageTitle,
+      featuredPostNumber: _profileController.featuredPostNumber,
       onOpenPost: (context, imageUrl, uniqueNumber) {
         Navigator.push(
           context,
@@ -2926,31 +3232,34 @@ class UserProfileScreenState extends State<UserProfileScreen>
           ),
         );
       },
-      userProfileImageUrl: userProfileImageUrl,
-      userProfilePostNumber: userProfilePostNumber,
-      userProfileTexts: userProfileTexts,
-      isClassicMarkup: isClassicMarkup,
-      acceptingTrades: acceptingTrades,
-      acceptingCommissions: acceptingCommissions,
+      userProfileImageUrl: _profileController.userProfileImageUrl,
+      userProfilePostNumber: _profileController.userProfilePostNumber,
+      userProfileTexts: _profileController.userProfileTexts,
+      isClassicMarkup: _profileController.isClassicMarkup,
+      acceptingTrades: _profileController.acceptingTrades,
+      acceptingCommissions: _profileController.acceptingCommissions,
       onHandleFALink: _handleFALink,
-      contactInformationLinks: contactInformationLinks,
+      contactInformationLinks: _profileController.contactInformationLinks,
       onLaunchUrl: _launchURL,
-      recentWatchers: recentWatchers,
-      recentWatchersCount: recentWatchersCount,
-      recentlyWatched: recentlyWatched,
-      recentlyWatchedCount: recentlyWatchedCount,
-      shouts: shouts,
-      isOwnProfile: isOwnProfile,
-      isShoutSelectionMode: _isShoutSelectionMode,
-      selectedShoutCount: _selectedShoutCount,
-      currentShoutPage: currentShoutPage,
-      totalShoutPages: totalShoutPages,
-      isLoadingMoreShouts: isLoadingMoreShouts,
+      recentWatchers: _profileController.recentWatchers,
+      recentWatchersCount: _profileController.recentWatchersCount,
+      recentlyWatched: _profileController.recentlyWatched,
+      recentlyWatchedCount: _profileController.recentlyWatchedCount,
+      shouts: _profileController.shouts,
+      isOwnProfile: _profileController.isOwnProfile,
+      selectionController: _shoutSelectionController,
+      shoutsRevision: _shoutsRevision,
+      currentShoutPage: () => _profileController.currentShoutPage,
+      totalShoutPages: () => _profileController.totalShoutPages,
+      isLoadingMoreShouts: _isLoadingMoreShouts,
       onOpenPostShout: (context) async {
         final result = await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => PostShoutScreen(username: sanitizedUsername),
+            settings: const AnalyticsRouteSettings(AppScreens.postShout),
+            builder: (context) => PostShoutScreen(
+              username: _profileController.sanitizedUsername,
+            ),
           ),
         );
         if (result == true) {
@@ -2968,25 +3277,40 @@ class UserProfileScreenState extends State<UserProfileScreen>
   Widget _buildGallerySection() {
     return UserProfileGallerySection(
       nickname: widget.nickname,
-      sanitizedUsername: sanitizedUsername,
-      selectedFolderName: _selectedFolderName,
-      selectedFolderUrl: _selectedFolderUrl,
-      allFolders: _allFolders,
-      onFolderSelected: _onFolderSelected,
-      onFoldersParsed: _onFoldersParsed,
+      sanitizedUsername: _profileController.sanitizedUsername,
+      initialFolderName: widget.initialFolderName,
+      initialFolderUrl: widget.initialFolderUrl,
+      isOwnProfile: _profileController.isOwnProfile,
+      detailFetchesActive: _galleryDetailFetchesActive,
     );
   }
 
   /// Builds the Scraps section content.
   Widget _buildScrapsSection() {
     return UserProfileScrapsSection(
-      sanitizedUsername: sanitizedUsername,
+      sanitizedUsername: _profileController.sanitizedUsername,
+      isOwnProfile: _profileController.isOwnProfile,
+      onSelectionLayoutChanged: (active, barHeight) {
+        _onBulkSelectionLayoutChanged(
+          ProfileSection.scraps,
+          active,
+          barHeight,
+        );
+      },
     );
   }
 
   Widget _buildFavoritesSection() {
     return UserProfileFavoritesSection(
-      sanitizedUsername: sanitizedUsername,
+      sanitizedUsername: _profileController.sanitizedUsername,
+      isOwnProfile: _profileController.isOwnProfile,
+      onSelectionLayoutChanged: (active, barHeight) {
+        _onBulkSelectionLayoutChanged(
+          ProfileSection.favs,
+          active,
+          barHeight,
+        );
+      },
     );
   }
 
@@ -2999,13 +3323,15 @@ class UserProfileScreenState extends State<UserProfileScreen>
   /// Builds the Journals section content.
   Widget _buildJournalsSection() {
     return UserProfileJournalsSection(
-      sanitizedUsername: sanitizedUsername,
-      isOwnProfile: isOwnProfile,
+      sanitizedUsername: _profileController.sanitizedUsername,
+      isOwnProfile: _profileController.isOwnProfile,
       journalsKey: _journalsKey,
       onCreateJournalPressed: () {
         Navigator.push(
           context,
           MaterialPageRoute(
+            settings:
+                const AnalyticsRouteSettings(AppScreens.createJournal),
             builder: (context) => CreateJournalScreen(
               onJournalSubmitted: _refreshJournalsList,
             ),
